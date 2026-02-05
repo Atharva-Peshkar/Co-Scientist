@@ -47,9 +47,10 @@ class LabManagerAgent:
             ssh.upload_dir(workspace_dir, remote_dir)
             cmd = (
                 f"cd {remote_dir} && "
-                "python3 -m venv .venv && "
-                "source .venv/bin/activate && "
-                "pip install -r requirements.txt && "
+                # Use system site packages to avoid re-installing heavy GPU libs on managed images (e.g., torch).
+                "python3 -m venv --system-site-packages .venv && "
+                ". .venv/bin/activate && "
+                "python -m pip install -r requirements.txt && "
                 "python run_benchmarks.py"
             )
             stdout, stderr, exit_code = ssh.run(
