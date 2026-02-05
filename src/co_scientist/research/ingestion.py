@@ -64,12 +64,13 @@ class ResearchIngestionService:
         return items
 
     def _from_openreview(self, query: str, limit: int) -> List[PaperRecord]:
-        url = "https://api.openreview.net/notes"
-        # OpenReview's query parser is sensitive to very long free-form strings.
-        # Use a short keyword query to keep the endpoint stable.
-        keywords = re.findall(r"[A-Za-z0-9]+", query)[:14]
-        short_query = " ".join(keywords) if keywords else query
-        params = {"query": short_query, "limit": limit, "offset": 0}
+        # NOTE: The OpenReview /notes endpoint does NOT support free-form search.
+        # Use the dedicated search endpoint instead.
+        url = "https://api.openreview.net/notes/search"
+        # Keep the query short; the endpoint behaves poorly with long term strings.
+        keywords = re.findall(r"[A-Za-z0-9]+", query)[:4]
+        term = " ".join(keywords) if keywords else query
+        params = {"term": term, "limit": limit, "offset": 0}
         try:
             payload = None
             headers = {"User-Agent": "co-scientist/0.1 (+https://github.com/Atharva-Peshkar/Co-Scientist)"}
@@ -87,30 +88,38 @@ class ResearchIngestionService:
             return []
 
         notes = payload.get("notes", []) if isinstance(payload, dict) else []
-        items: List[PaperRecord] = []
+        by_forum = {}
         for note in notes:
-            content = note.get("content", {})
-            title = self._extract_field(content, "title")
-            abstract = self._extract_field(content, "abstract")
-            authors = self._extract_list(content, "authors")
+            if not isinstance(note, dict):
+                continue
+            forum = str(note.get("forum") or note.get("id") or "").strip()
+            if not forum:
+                continue
+            fc = note.get("forumContent", {}) if isinstance(note.get("forumContent"), dict) else {}
+            title = str(fc.get("title") or "").strip()
+            abstract = str(fc.get("abstract") or "").strip()
+            authors = fc.get("authors") if isinstance(fc.get("authors"), list) else []
+            authors = [str(a) for a in authors if str(a).strip()]
+            venue = str(fc.get("venue") or "OpenReview").strip()
+            venueid = str(fc.get("venueid") or "").strip()
+            if venueid and venueid != venue:
+                venue = venueid
             if not title:
                 continue
-            note_id = note.get("id") or title
-            cdate = note.get("cdate")
-            date = str(cdate) if cdate else None
-            items.append(
-                PaperRecord(
-                    id=note_id,
-                    title=title,
-                    abstract=abstract,
-                    authors=authors,
-                    venue="OpenReview",
-                    published_date=date,
-                    url=f"https://openreview.net/forum?id={note_id}",
-                    source=PaperSource.OPENREVIEW,
-                )
+            by_forum[forum] = PaperRecord(
+                id=forum,
+                title=title,
+                abstract=abstract,
+                authors=authors,
+                venue=venue,
+                published_date=None,
+                url=f"https://openreview.net/forum?id={forum}",
+                source=PaperSource.OPENREVIEW,
             )
-        return items
+            if len(by_forum) >= limit:
+                break
+
+        return list(by_forum.values())
 
     def _from_pmlr(self, query: str, limit: int) -> List[PaperRecord]:
         url = "https://proceedings.mlr.press/"

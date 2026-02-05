@@ -19,23 +19,27 @@ class CodingAgent:
             system="You design benchmark experiment plans.",
             prompt=(
                 f"Hypothesis:\n{hypothesis.title}\n{hypothesis.description}\n{hypothesis.proposal}\n\n"
-                "Return benchmark_tasks, baselines, seeds, metrics, command_matrix as JSON."
+                "Return benchmark_tasks, baselines, seeds, metrics, command_matrix as JSON.\n"
+                "IMPORTANT: command_matrix must only run experiment.py (no other files)."
             ),
             schema_hint={
                 "benchmark_tasks": ["string"],
                 "baselines": ["string"],
                 "seeds": [1, 2, 3],
                 "metrics": ["string"],
-                "command_matrix": ["python train.py --seed 1"],
+                "command_matrix": ["python experiment.py"],
             },
         )
+        raw_commands = [str(x).strip() for x in data.get("command_matrix", []) if str(x).strip()]
+        # Enforce runner contract: the workspace contains experiment.py, so command_matrix must invoke it.
+        commands = [cmd for cmd in raw_commands if "experiment.py" in cmd] or ["python experiment.py"]
         return ExperimentPlan(
             hypothesis_id=hypothesis.id,
             benchmark_tasks=[str(x) for x in data.get("benchmark_tasks", [])],
             baselines=[str(x) for x in data.get("baselines", [])],
             seeds=[int(x) for x in data.get("seeds", [1, 2, 3])],
             metrics=[str(x) for x in data.get("metrics", [])],
-            command_matrix=[str(x) for x in data.get("command_matrix", [])],
+            command_matrix=commands,
         )
 
     def write_workspace(self, plan: ExperimentPlan, hypothesis: Hypothesis, run_dir: Path) -> Path:
@@ -54,6 +58,7 @@ class CodingAgent:
             "- Output ONLY valid Python code. No markdown. No backticks. No explanation text.\n"
             "- Must run in a clean virtualenv with only packages from requirements.txt.\n"
             "- Use GPU if available.\n"
+            "- Must accept a --seed integer arg (default 0) and use it to seed RNGs.\n"
             "- The final stdout line MUST be a single JSON object with numeric metrics.\n"
         )
         experiment_code = self._generate_valid_python(prompt)
@@ -106,6 +111,7 @@ class CodingAgent:
 
             def _normalize_matrix(plan: dict[str, Any]) -> list[dict[str, Any]]:
                 raw_commands = [str(x).strip() for x in plan.get("command_matrix", []) if str(x).strip()]
+                raw_commands = [cmd for cmd in raw_commands if "experiment.py" in cmd]
                 if not raw_commands:
                     raw_commands = ["python experiment.py"]
 
@@ -267,4 +273,3 @@ class CodingAgent:
                 start_idx = i
                 break
         return "\n".join(lines[start_idx:]).strip()
-
