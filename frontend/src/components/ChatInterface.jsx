@@ -52,10 +52,10 @@ function ChatInterface({ messages, onSubmit, onStop, isRunning }) {
           <div className="flex-1 flex flex-col items-center justify-center px-4">
             {/* Branding */}
             <div className="text-center mb-8">
-              <h1 className="text-4xl md:text-5xl font-semibold text-white mb-3 tracking-tight">
+              <h1 className="text-5xl md:text-6xl font-bold text-white mb-3 tracking-tight drop-shadow-[0_2px_10px_rgba(255,255,255,0.3)]">
                 Dr. Codex
               </h1>
-              <p className="text-lg text-white/60 font-light">
+              <p className="text-xl text-white font-medium drop-shadow-[0_1px_8px_rgba(255,255,255,0.2)]">
                 Your AI Co-Scientist
               </p>
             </div>
@@ -101,7 +101,7 @@ function ChatInterface({ messages, onSubmit, onStop, isRunning }) {
               </form>
               
               {/* Tagline */}
-              <p className="text-sm text-white/70 mt-4 text-center font-light">
+              <p className="text-base text-white/90 mt-4 text-center font-medium drop-shadow-[0_1px_4px_rgba(255,255,255,0.15)]">
                 Accelerating scientific discovery process for researchers.
               </p>
             </div>
