@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    co_sci_model: str = Field(default="gpt-5.2-codex", alias="CO_SCI_MODEL")
+    co_sci_model: str = Field(default="codex-mini-latest", alias="CO_SCI_MODEL")
     openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
     openai_timeout_sec: float = Field(default=120.0, alias="OPENAI_TIMEOUT_SEC")
     openai_max_output_tokens: int = Field(default=1800, alias="OPENAI_MAX_OUTPUT_TOKENS")
@@ -32,9 +32,12 @@ class Settings(BaseSettings):
     lambda_ssh_key_name: Optional[str] = Field(default=None, alias="LAMBDA_SSH_KEY_NAME")
     lambda_ssh_key_path: Optional[str] = Field(default=None, alias="LAMBDA_SSH_KEY_PATH")
     lambda_username: str = Field(default="ubuntu", alias="LAMBDA_USERNAME")
-    lambda_host: Optional[str] = Field(default=None, alias="LAMBDA_HOST")
-    lambda_existing_instance_id: Optional[str] = Field(default=None, alias="LAMBDA_EXISTING_INSTANCE_ID")
-    lambda_terminate_existing_instance: bool = Field(default=False, alias="LAMBDA_TERMINATE_EXISTING_INSTANCE")
+    lambda_instance_context_path: Path = Field(
+        default=Path("keys/lambda-gh200-instance-v2.md"),
+        alias="LAMBDA_INSTANCE_CONTEXT_PATH",
+    )
+    lambda_target_instance_id: Optional[str] = Field(default=None, alias="LAMBDA_TARGET_INSTANCE_ID")
+    lambda_target_instance_ip: Optional[str] = Field(default=None, alias="LAMBDA_TARGET_INSTANCE_IP")
 
     run_root: Path = Field(default=Path("outputs"), alias="RUN_ROOT")
     cvpr_template_path: Path = Field(default=Path("templates/cvpr/main.tex.j2"), alias="CVPR_TEMPLATE_PATH")

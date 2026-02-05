@@ -10,3 +10,5 @@ outputs/
 .runs/
 .pytest_cache/
 .DS_Store
+keys/
+COFOUNDER_AGENT_STARTER_CONTEXT.md

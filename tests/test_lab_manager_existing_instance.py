@@ -5,24 +5,15 @@ from co_scientist.config import Settings
 from co_scientist.models import Hypothesis
 
 
-def test_lab_manager_uses_existing_host_without_launch(monkeypatch, tmp_path: Path):
+def test_lab_manager_uses_instance_context_without_launch_or_terminate(monkeypatch, tmp_path: Path):
     calls: dict[str, object] = {"upload": 0, "run": 0}
 
     class DummyAPI:
         def __init__(self, *args, **kwargs) -> None:
-            _ = (args, kwargs)
+            raise AssertionError("LambdaAPIClient must not be constructed when LAMBDA_API_KEY is not set")
 
-        def launch_instance(self, *args, **kwargs):
-            raise AssertionError("launch_instance must not be called when LAMBDA_HOST is set")
-
-        def wait_for_ip(self, *args, **kwargs):
-            raise AssertionError("wait_for_ip must not be called when LAMBDA_HOST is set")
-
-        def safe_terminate_instance(self, *args, **kwargs):
-            raise AssertionError("terminate must not be called for an existing host by default")
-
-        def get_instance(self, *args, **kwargs):
-            raise AssertionError("get_instance must not be called when LAMBDA_HOST is set")
+        def __getattr__(self, name: str):
+            raise AssertionError(f"Unexpected API call: {name}")
 
     class DummySSH:
         def __init__(self, hostname: str, username: str, key_path: str, timeout_sec: int = 60) -> None:
@@ -45,7 +36,21 @@ def test_lab_manager_uses_existing_host_without_launch(monkeypatch, tmp_path: Pa
     monkeypatch.setattr("co_scientist.agents.lab_manager.LambdaAPIClient", DummyAPI)
     monkeypatch.setattr("co_scientist.agents.lab_manager.SSHExecutor", DummySSH)
 
-    settings = Settings(LAMBDA_HOST="1.2.3.4", LAMBDA_SSH_KEY_PATH="/tmp/fake.pem")
+    ctx_path = tmp_path / "instance.md"
+    ctx_path.write_text(
+        "\n".join(
+            [
+                "# Instance",
+                "- **Instance ID:** `i-123`",
+                "- **Public IP:** `1.2.3.4`",
+                "- **SSH Key File:** `/tmp/fake.pem`",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    settings = Settings(LAMBDA_INSTANCE_CONTEXT_PATH=str(ctx_path), LAMBDA_SSH_KEY_PATH="/tmp/fake.pem")
     agent = LabManagerAgent(settings)
 
     run_root = tmp_path / "run_20260205_120000"
@@ -60,6 +65,7 @@ def test_lab_manager_uses_existing_host_without_launch(monkeypatch, tmp_path: Pa
     result = agent.execute(hypothesis=h, workspace_dir=workspace, run_dir=run_dir)
 
     assert result.status == "COMPLETED"
+    assert result.instance_id == "i-123"
     assert result.instance_ip == "1.2.3.4"
     assert result.metrics["acc"] == 0.5
     assert calls["upload"] == 1

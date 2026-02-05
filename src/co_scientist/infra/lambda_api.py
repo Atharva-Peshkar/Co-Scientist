@@ -10,6 +10,10 @@ import requests
 
 logger = logging.getLogger(__name__)
 TRANSIENT_HTTP_CODES = {408, 425, 429, 500, 502, 503, 504}
+TERMINATION_DISABLED_MESSAGE = (
+    "Lambda instance termination is disabled by policy. "
+    "This codebase must never terminate GPU instances."
+)
 
 
 class LambdaAPIError(RuntimeError):
@@ -148,32 +152,12 @@ class LambdaAPIClient:
         raise TimeoutError(f"Timed out waiting for IP for instance {instance_id}")
 
     def terminate_instance(self, instance_id: str) -> None:
-        payload = {"instance_ids": [instance_id]}
-        self._request_json(
-            method="POST",
-            path="/instance-operations/terminate",
-            payload=payload,
-            op_name=f"terminate_instance({instance_id})",
-        )
+        _ = instance_id
+        raise LambdaAPIError(TERMINATION_DISABLED_MESSAGE)
 
     def safe_terminate_instance(self, instance_id: str) -> bool:
-        try:
-            self.terminate_instance(instance_id)
-            return True
-        except Exception as exc:
-            logger.error("Failed to terminate instance %s: %s", instance_id, exc)
-            return False
+        logger.warning("Termination disabled by policy: skipping terminate_instance(%s)", instance_id)
+        return False
 
     def terminate_all_instances(self) -> None:
-        data = self.list_instances()
-        items = data.get("instances", []) if isinstance(data, dict) else []
-        ids = [ins.get("id") for ins in items if isinstance(ins, dict) and ins.get("id")]
-        if not ids:
-            return
-        payload = {"instance_ids": ids}
-        self._request_json(
-            method="POST",
-            path="/instance-operations/terminate",
-            payload=payload,
-            op_name=f"terminate_all_instances({len(ids)})",
-        )
+        raise LambdaAPIError(TERMINATION_DISABLED_MESSAGE)

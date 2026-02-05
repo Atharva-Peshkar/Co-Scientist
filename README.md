@@ -34,10 +34,11 @@ co-scientist run \
 See `.env.example` for required values.
 
 Notes:
-- Use a real Codex model id for `CO_SCI_MODEL` (default: `gpt-5.2-codex`).
-- Execution modes:
-  - Launch-on-demand (default): set `LAMBDA_API_KEY`, `LAMBDA_SSH_KEY_NAME`, `LAMBDA_SSH_KEY_PATH`, `LAMBDA_INSTANCE_TYPE`, `LAMBDA_REGION`.
-  - Attach to an existing instance: set `LAMBDA_HOST` + `LAMBDA_SSH_KEY_PATH` (optional: `LAMBDA_EXISTING_INSTANCE_ID`). By default the agent will not terminate an existing instance.
+- Use a real Codex model id for `CO_SCI_MODEL` (default: `codex-mini-latest`).
+- Remote execution: attach to an existing Lambda instance only.
+  - Set `LAMBDA_INSTANCE_CONTEXT_PATH` (a markdown file containing `**Instance ID:**` and `**Public IP:**`), and `LAMBDA_SSH_KEY_PATH`.
+  - If the context file omits the public IP, set `LAMBDA_API_KEY` so the agent can resolve the IP from the instance id.
+  - Instance termination is disabled by policy.
 
 ## Collaboration
 

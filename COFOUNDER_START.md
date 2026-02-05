@@ -21,9 +21,11 @@ cp .env.example .env
 Fill `.env` values for:
 - `OPENAI_API_KEY`
 - `CO_SCI_MODEL` (use a Codex model id, default is fine)
-- Lambda execution (choose one):
-  - Launch-on-demand: `LAMBDA_API_KEY`, `LAMBDA_SSH_KEY_NAME`, `LAMBDA_SSH_KEY_PATH`, `LAMBDA_INSTANCE_TYPE` (if needed)
-  - Attach to existing: `LAMBDA_HOST` + `LAMBDA_SSH_KEY_PATH` (optional: `LAMBDA_EXISTING_INSTANCE_ID`)
+- Lambda execution (attach-only):
+  - `LAMBDA_INSTANCE_CONTEXT_PATH` (markdown file containing `**Instance ID:**` and `**Public IP:**`)
+  - `LAMBDA_SSH_KEY_PATH`
+  - Optional: `LAMBDA_API_KEY` (only needed if the context file omits the public IP)
+  - Instance termination is disabled by policy.
 
 ## 3. Start here in code
 

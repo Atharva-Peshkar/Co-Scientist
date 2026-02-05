@@ -1,4 +1,5 @@
 import requests
+import pytest
 
 from co_scientist.infra.lambda_api import LambdaAPIClient, LambdaAPIError
 
@@ -60,3 +61,37 @@ def test_safe_terminate_returns_false_on_error(monkeypatch):
     client = LambdaAPIClient("api-key", "https://example.com", max_retries=1, retry_backoff_sec=0.0)
 
     assert client.safe_terminate_instance("i-123") is False
+
+
+def test_terminate_instance_is_disabled_by_policy(monkeypatch):
+    calls = {"count": 0}
+
+    def fake_request(*args, **kwargs):
+        _ = (args, kwargs)
+        calls["count"] += 1
+        return DummyResponse(200, {"data": {}})
+
+    monkeypatch.setattr("co_scientist.infra.lambda_api.requests.request", fake_request)
+    client = LambdaAPIClient("api-key", "https://example.com", max_retries=1, retry_backoff_sec=0.0)
+
+    with pytest.raises(LambdaAPIError):
+        client.terminate_instance("i-123")
+
+    assert calls["count"] == 0
+
+
+def test_terminate_all_instances_is_disabled_by_policy(monkeypatch):
+    calls = {"count": 0}
+
+    def fake_request(*args, **kwargs):
+        _ = (args, kwargs)
+        calls["count"] += 1
+        return DummyResponse(200, {"data": {}})
+
+    monkeypatch.setattr("co_scientist.infra.lambda_api.requests.request", fake_request)
+    client = LambdaAPIClient("api-key", "https://example.com", max_retries=1, retry_backoff_sec=0.0)
+
+    with pytest.raises(LambdaAPIError):
+        client.terminate_all_instances()
+
+    assert calls["count"] == 0
