@@ -53,6 +53,29 @@ No related work records were available.
 No hypotheses were available for this report.
 {% endif %}
 
+\section{Experiments}
+{% if benchmark_rows %}
+\begin{table}[t]
+\centering
+\begin{tabular}{llrrrr}
+\toprule
+Task & Baseline & Top-1 & Params (M) & MACs (M) & Latency (ms) \\
+\midrule
+{% for row in benchmark_rows %}
+{{ row.task|latex }} & {{ row.baseline|latex }} &
+{% if row.top1 is not none %}{{ '%.3f'|format(row.top1) }}{% else %}N/A{% endif %} &
+{% if row.params_m is not none %}{{ '%.3f'|format(row.params_m) }}{% else %}N/A{% endif %} &
+{% if row.macs_m is not none %}{{ '%.1f'|format(row.macs_m) }}{% else %}N/A{% endif %} &
+{% if row.latency_ms is not none %}{{ '%.2f'|format(row.latency_ms) }}{% else %}N/A{% endif %} \\
+{% endfor %}
+\bottomrule
+\end{tabular}
+\caption{Benchmark summary extracted from the latest run. Values are from the configured run settings (may be quick-run subsets).}
+\end{table}
+{% else %}
+No benchmark results were available for this run.
+{% endif %}
+
 \section{Conclusion}
 The co-scientist system generated, ranked, validated, and reported hypotheses in a reproducible workflow.
 

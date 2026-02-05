@@ -6,8 +6,8 @@ from co_scientist.models import Hypothesis, HypothesisVerdict, PaperRecord
 
 
 class DummyBuilder:
-    def build(self, goal, papers, hypotheses, verdicts, out_dir: Path):
-        _ = (goal, papers, hypotheses, verdicts)
+    def build(self, goal, papers, hypotheses, verdicts, run_results, out_dir: Path):
+        _ = (goal, papers, hypotheses, verdicts, run_results)
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / "main.tex"
         path.write_text("\\documentclass{article}\\begin{document}ok\\end{document}", encoding="utf-8")

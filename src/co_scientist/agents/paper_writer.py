@@ -17,7 +17,17 @@ class PaperWriterAgent:
 
     def write(self, goal: str, papers: list[PaperRecord], hypotheses: list[Hypothesis], verdicts: list[HypothesisVerdict], run_dir: Path) -> Path:
         paper_dir = run_dir / "paper"
-        tex_path = self.builder.build(goal, papers, hypotheses, verdicts, paper_dir)
+        run_results = {}
+        run_results_path = run_dir / "run_results.json"
+        if run_results_path.exists():
+            try:
+                loaded = json.loads(run_results_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    run_results = loaded
+            except Exception:
+                run_results = {}
+
+        tex_path = self.builder.build(goal, papers, hypotheses, verdicts, run_results, paper_dir)
         compile_report = self._compile_pdf(paper_dir, tex_path.name)
         compile_report_path = paper_dir / "compile_report.json"
         compile_report_path.write_text(json.dumps(compile_report, indent=2), encoding="utf-8")

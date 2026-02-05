@@ -11,8 +11,8 @@ import requests
 logger = logging.getLogger(__name__)
 TRANSIENT_HTTP_CODES = {408, 425, 429, 500, 502, 503, 504}
 TERMINATION_DISABLED_MESSAGE = (
-    "Lambda instance termination is disabled by policy. "
-    "This codebase must never terminate GPU instances."
+    "Lambda instance termination is disabled unless explicitly enabled. "
+    "Construct LambdaAPIClient(..., allow_termination=True) to allow termination."
 )
 
 
@@ -28,12 +28,14 @@ class LambdaAPIClient:
         request_timeout_sec: int = 30,
         max_retries: int = 4,
         retry_backoff_sec: float = 2.0,
+        allow_termination: bool = False,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.request_timeout_sec = request_timeout_sec
         self.max_retries = max_retries
         self.retry_backoff_sec = retry_backoff_sec
+        self.allow_termination = allow_termination
 
     @property
     def _headers(self) -> Dict[str, str]:
@@ -151,13 +153,38 @@ class LambdaAPIClient:
             raise TimeoutError(f"Timed out waiting for IP for instance {instance_id}. Last poll error: {last_error}")
         raise TimeoutError(f"Timed out waiting for IP for instance {instance_id}")
 
-    def terminate_instance(self, instance_id: str) -> None:
-        _ = instance_id
-        raise LambdaAPIError(TERMINATION_DISABLED_MESSAGE)
+    def terminate_instances(self, instance_ids: List[str]) -> Dict[str, Any]:
+        if not self.allow_termination:
+            raise LambdaAPIError(TERMINATION_DISABLED_MESSAGE)
+        ids = [str(x) for x in (instance_ids or []) if str(x).strip()]
+        if not ids:
+            raise LambdaAPIError("terminate_instances called with empty instance_ids")
+        payload: Dict[str, Any] = {"instance_ids": ids}
+        return self._request_json(
+            method="POST",
+            path="/instance-operations/terminate",
+            payload=payload,
+            op_name=f"terminate_instances({len(ids)})",
+        )
+
+    def terminate_instance(self, instance_id: str) -> Dict[str, Any]:
+        return self.terminate_instances([instance_id])
+
+    def terminate_all_instances(self) -> Dict[str, Any]:
+        if not self.allow_termination:
+            raise LambdaAPIError(TERMINATION_DISABLED_MESSAGE)
+        data = self.list_instances()
+        items = data.get("instances", []) if isinstance(data, dict) else []
+        ids = [ins.get("id") for ins in items if isinstance(ins, dict) and ins.get("id")]
+        return self.terminate_instances([str(x) for x in ids if x])
 
     def safe_terminate_instance(self, instance_id: str) -> bool:
-        logger.warning("Termination disabled by policy: skipping terminate_instance(%s)", instance_id)
-        return False
-
-    def terminate_all_instances(self) -> None:
-        raise LambdaAPIError(TERMINATION_DISABLED_MESSAGE)
+        if not self.allow_termination:
+            logger.warning("Termination disabled: skipping terminate_instance(%s)", instance_id)
+            return False
+        try:
+            self.terminate_instance(instance_id)
+        except Exception as exc:
+            logger.warning("terminate_instance(%s) failed: %s", instance_id, exc)
+            return False
+        return True

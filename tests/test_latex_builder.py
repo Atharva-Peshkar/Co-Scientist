@@ -16,7 +16,7 @@ def test_latex_builder_escapes_special_characters(tmp_path):
     hyp = Hypothesis(id="h1", title="Model_$1", description="d", rationale="r", proposal="p")
     verdict = HypothesisVerdict(hypothesis_id="h1", verdict="SUPPORTED", confidence=0.8, reasoning="Uses #tags")
 
-    tex_path = builder.build("Goal_%", [paper], [hyp], [verdict], tmp_path / "out")
+    tex_path = builder.build("Goal_%", [paper], [hyp], [verdict], run_results={}, out_dir=tmp_path / "out")
     rendered = tex_path.read_text(encoding="utf-8")
 
     assert "Goal\\_\\%" in rendered

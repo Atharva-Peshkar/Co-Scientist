@@ -58,7 +58,13 @@ def test_safe_terminate_returns_false_on_error(monkeypatch):
         return DummyResponse(500, {}, "internal error")
 
     monkeypatch.setattr("co_scientist.infra.lambda_api.requests.request", fake_request)
-    client = LambdaAPIClient("api-key", "https://example.com", max_retries=1, retry_backoff_sec=0.0)
+    client = LambdaAPIClient(
+        "api-key",
+        "https://example.com",
+        max_retries=1,
+        retry_backoff_sec=0.0,
+        allow_termination=True,
+    )
 
     assert client.safe_terminate_instance("i-123") is False
 

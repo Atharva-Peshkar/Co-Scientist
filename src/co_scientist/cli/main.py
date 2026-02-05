@@ -39,10 +39,12 @@ def run_pipeline(
 
 
 @app.command("cleanup")
-def cleanup_instances() -> None:
+def cleanup_instances(
+    terminate: bool = typer.Option(False, "--terminate", help="Actually terminate instances (dangerous)"),
+) -> None:
     from co_scientist.infra.cleanup import main as cleanup_main
 
-    cleanup_main()
+    cleanup_main(terminate=terminate)
 
 
 def _parse_constraints(raw: str) -> dict:
