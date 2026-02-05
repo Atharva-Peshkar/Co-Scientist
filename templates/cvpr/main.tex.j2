@@ -1,0 +1,53 @@
+\\documentclass[10pt,twocolumn,letterpaper]{article}
+\\usepackage[review]{cvpr}
+\\usepackage{times}
+\\usepackage{epsfig}
+\\usepackage{graphicx}
+\\usepackage{amsmath}
+\\usepackage{amssymb}
+\\usepackage{booktabs}
+
+\\title{ {{ title }} }
+
+\\author{
+{{ author_one }} \\
+\\And
+{{ author_two }}
+}
+
+\\begin{document}
+\\maketitle
+
+\\begin{abstract}
+This report presents an autonomous co-scientist pipeline run for the goal: {{ goal|replace('_','\\_') }}.
+\\end{abstract}
+
+\\section{Introduction}
+We use a multi-agent scientific reasoning system with tournament-based ranking and empirical validation.
+
+\\section{Related Work}
+{% for p in related_work %}
+\\textbf{ {{ p.title|replace('_','\\_') }} } ({{ p.venue or 'N/A' }}, {{ p.published_date or 'N/A' }}). \\
+{% endfor %}
+
+\\section{Top Hypotheses}
+{% for h in hypotheses %}
+\\subsection{ {{ h.title|replace('_','\\_') }} }
+{{ h.description|replace('_','\\_') }}
+
+\\textbf{Elo:} {{ '%.2f'|format(h.elo_score) }}
+
+\\textbf{Verdict:} {{ verdict_map[h.id].verdict if h.id in verdict_map else 'N/A' }}
+
+\\textbf{Confidence:} {{ '%.2f'|format(verdict_map[h.id].confidence) if h.id in verdict_map else 'N/A' }}
+
+\\textbf{Reasoning:} {{ verdict_map[h.id].reasoning|replace('_','\\_') if h.id in verdict_map else 'N/A' }}
+{% endfor %}
+
+\\section{Conclusion}
+The co-scientist system generated, ranked, validated, and reported hypotheses in a reproducible workflow.
+
+\\bibliographystyle{ieeenat_fullname}
+\\bibliography{references}
+
+\\end{document}
