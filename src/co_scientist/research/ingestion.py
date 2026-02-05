@@ -180,9 +180,16 @@ class ResearchIngestionService:
             "fields": "title,abstract,authors,venue,year,url",
         }
         try:
-            r = requests.get(url, params=params, timeout=self.timeout_sec)
-            r.raise_for_status()
-            payload = r.json()
+            payload = None
+            headers = {"User-Agent": "co-scientist/0.1 (+https://github.com/Atharva-Peshkar/Co-Scientist)"}
+            for attempt in range(4):
+                r = requests.get(url, params=params, headers=headers, timeout=self.timeout_sec)
+                if r.status_code == 429 and attempt < 3:
+                    time.sleep(2**attempt)
+                    continue
+                r.raise_for_status()
+                payload = r.json()
+                break
         except Exception as exc:
             logger.warning("Semantic Scholar ingestion failed: %s", exc)
             return []

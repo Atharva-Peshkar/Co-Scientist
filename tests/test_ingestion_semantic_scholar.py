@@ -5,6 +5,7 @@ from co_scientist.research.ingestion import ResearchIngestionService
 class DummyResponse:
     def __init__(self, payload: dict) -> None:
         self._payload = payload
+        self.status_code = 200
 
     def raise_for_status(self) -> None:
         return None
@@ -53,4 +54,3 @@ def test_semantic_scholar_ingestion_parses_payload(monkeypatch):
     assert papers[0].authors == ["Alice", "Bob"]
     assert papers[1].id == "p2"
     assert papers[1].source == PaperSource.SEMANTIC_SCHOLAR
-
