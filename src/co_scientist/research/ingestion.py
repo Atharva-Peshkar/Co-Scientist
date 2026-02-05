@@ -64,6 +64,7 @@ class ResearchIngestionService:
     def ingest(self, query: str, limit_per_source: int = 20) -> List[PaperRecord]:
         papers: List[PaperRecord] = []
         papers.extend(self._from_arxiv(query, limit_per_source))
+        papers.extend(self._from_semantic_scholar(query, limit_per_source))
         papers.extend(self._from_openreview(query, limit_per_source))
         papers.extend(self._from_pmlr(query, limit_per_source))
         papers.extend(self._from_cvf(query, limit_per_source))
@@ -168,6 +169,53 @@ class ResearchIngestionService:
                 break
 
         return list(by_forum.values())
+
+    def _from_semantic_scholar(self, query: str, limit: int) -> List[PaperRecord]:
+        url = "https://api.semanticscholar.org/graph/v1/paper/search"
+        terms = self._keywords(query, max_terms=6)
+        search = " ".join(terms) if terms else query
+        params = {
+            "query": search,
+            "limit": limit,
+            "fields": "title,abstract,authors,venue,year,url",
+        }
+        try:
+            r = requests.get(url, params=params, timeout=self.timeout_sec)
+            r.raise_for_status()
+            payload = r.json()
+        except Exception as exc:
+            logger.warning("Semantic Scholar ingestion failed: %s", exc)
+            return []
+
+        data = payload.get("data", []) if isinstance(payload, dict) else []
+        items: List[PaperRecord] = []
+        for paper in data:
+            if not isinstance(paper, dict):
+                continue
+            paper_id = str(paper.get("paperId") or "").strip()
+            title = str(paper.get("title") or "").strip()
+            if not title:
+                continue
+            abstract = str(paper.get("abstract") or "")
+            authors_payload = paper.get("authors") if isinstance(paper.get("authors"), list) else []
+            authors = [str(a.get("name")) for a in authors_payload if isinstance(a, dict) and a.get("name")]
+            venue = str(paper.get("venue") or "Semantic Scholar").strip()
+            year = paper.get("year")
+            published_date = str(year) if isinstance(year, int) else None
+            url_value = str(paper.get("url") or "").strip() or None
+            items.append(
+                PaperRecord(
+                    id=paper_id or title,
+                    title=title,
+                    abstract=abstract,
+                    authors=authors,
+                    venue=venue,
+                    published_date=published_date,
+                    url=url_value,
+                    source=PaperSource.SEMANTIC_SCHOLAR,
+                )
+            )
+        return items
 
     def _from_pmlr(self, query: str, limit: int) -> List[PaperRecord]:
         url = "https://proceedings.mlr.press/"

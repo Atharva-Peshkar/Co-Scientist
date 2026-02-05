@@ -20,6 +20,7 @@ class PaperSource(str, Enum):
     OPENREVIEW = "openreview"
     CVF = "cvf"
     PMLR = "pmlr"
+    SEMANTIC_SCHOLAR = "semanticscholar"
     ACL = "acl"
     OTHER = "other"
 
