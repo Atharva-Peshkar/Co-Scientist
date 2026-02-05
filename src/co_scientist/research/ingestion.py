@@ -14,6 +14,50 @@ logger = logging.getLogger(__name__)
 
 
 class ResearchIngestionService:
+    _STOPWORDS = {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "can",
+        "do",
+        "does",
+        "experiment",
+        "final",
+        "find",
+        "for",
+        "from",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "json",
+        "line",
+        "must",
+        "of",
+        "on",
+        "or",
+        "output",
+        "prints",
+        "reports",
+        "seed",
+        "stdout",
+        "strict",
+        "that",
+        "the",
+        "to",
+        "under",
+        "use",
+        "uses",
+        "using",
+        "with",
+    }
+
     def __init__(self, timeout_sec: int = 20) -> None:
         self.timeout_sec = timeout_sec
 
@@ -26,9 +70,14 @@ class ResearchIngestionService:
         return self._dedupe(papers)
 
     def _from_arxiv(self, query: str, limit: int) -> List[PaperRecord]:
+        terms = self._keywords(query, max_terms=4)
+        if terms:
+            search_query = "+AND+".join([f"all:{t}" for t in terms])
+        else:
+            search_query = "all:" + requests.utils.quote(query)
         url = (
-            "http://export.arxiv.org/api/query?search_query=all:"
-            + requests.utils.quote(query)
+            "http://export.arxiv.org/api/query?search_query="
+            + search_query
             + f"&start=0&max_results={limit}&sortBy=submittedDate&sortOrder=descending"
         )
         try:
@@ -67,9 +116,8 @@ class ResearchIngestionService:
         # NOTE: The OpenReview /notes endpoint does NOT support free-form search.
         # Use the dedicated search endpoint instead.
         url = "https://api.openreview.net/notes/search"
-        # Keep the query short; the endpoint behaves poorly with long term strings.
-        keywords = re.findall(r"[A-Za-z0-9]+", query)[:4]
-        term = " ".join(keywords) if keywords else query
+        terms = self._keywords(query, max_terms=3)
+        term = " ".join(terms) if terms else query
         params = {"term": term, "limit": limit, "offset": 0}
         try:
             payload = None
@@ -187,6 +235,24 @@ class ResearchIngestionService:
             if len(items) >= limit:
                 break
         return items
+
+    @staticmethod
+    def _keywords(query: str, max_terms: int) -> List[str]:
+        tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9]+", query or "")]
+        out: List[str] = []
+        seen = set()
+        for t in tokens:
+            if len(out) >= max_terms:
+                break
+            if len(t) < 3:
+                continue
+            if t in ResearchIngestionService._STOPWORDS:
+                continue
+            if t in seen:
+                continue
+            seen.add(t)
+            out.append(t)
+        return out
 
     @staticmethod
     def _extract_field(content: dict, key: str) -> str:
