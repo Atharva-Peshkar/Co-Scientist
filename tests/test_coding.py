@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 
 from co_scientist.agents.coding import CodingAgent
 from co_scientist.models import ExperimentPlan, Hypothesis
@@ -46,7 +47,7 @@ def test_write_workspace_generates_runner_and_aggregates(tmp_path):
     assert "PyYAML" in (workspace / "requirements.txt").read_text(encoding="utf-8")
 
     proc = subprocess.run(
-        ["python", "run_benchmarks.py"],
+        [sys.executable, "run_benchmarks.py"],
         cwd=str(workspace),
         check=False,
         capture_output=True,

@@ -82,12 +82,26 @@ class CodingAgent:
 
             import json
             import os
+            import shlex
             import subprocess
+            import sys
             import time
             from pathlib import Path
             from typing import Any
 
             import yaml
+
+            PYTHON = shlex.quote(sys.executable)
+
+
+            def _rewrite_python_interpreter(command: str) -> str:
+                stripped = (command or "").lstrip()
+                for prefix in ("python3 ", "python "):
+                    if stripped.startswith(prefix):
+                        return PYTHON + " " + stripped[len(prefix) :]
+                if stripped in ("python", "python3"):
+                    return PYTHON
+                return command
 
 
             def _parse_last_json(stdout: str) -> dict[str, Any]:
@@ -134,6 +148,7 @@ class CodingAgent:
                             resolved = command
                         else:
                             resolved = f"{command} --seed {seed}"
+                        resolved = _rewrite_python_interpreter(resolved)
                         items.append(
                             {
                                 "base_command": command,

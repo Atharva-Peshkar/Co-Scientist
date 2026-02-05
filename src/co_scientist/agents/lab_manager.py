@@ -23,15 +23,10 @@ class LabManagerAgent:
         self._validate_runtime_config()
 
         started = time.time()
-        api = (
-            LambdaAPIClient(self.settings.lambda_api_key, self.settings.lambda_api_base)
-            if self.settings.lambda_api_key
-            else None
-        )
 
         # Policy: never launch or terminate instances. Only attach to the single, already-running instance
         # described by the instance context file.
-        instance_id, ip, key_path = self._resolve_target_instance(api=api)
+        instance_id, ip, key_path = self._resolve_target_instance()
         stdout = ""
         stderr = ""
         status = "FAILED"
@@ -257,7 +252,6 @@ class LabManagerAgent:
 
     def _resolve_target_instance(
         self,
-        api: LambdaAPIClient | None,
     ) -> tuple[str, str, str]:
         """
         Resolve the *single* Lambda instance this codebase is allowed to use.
@@ -281,7 +275,9 @@ class LabManagerAgent:
         instance_id = ctx_id
 
         ip = ctx_ip or self.settings.lambda_target_instance_ip
-        if not ip and api is not None:
+        if not ip and self.settings.lambda_api_key:
+            # Only instantiate the API client if we truly need it (e.g., IP is missing).
+            api = LambdaAPIClient(self.settings.lambda_api_key, self.settings.lambda_api_base)
             ip = api.wait_for_ip(instance_id)
         if not ip:
             raise RuntimeError(

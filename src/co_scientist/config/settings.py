@@ -9,7 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # Keep Settings hermetic by default (tests/library usage should not implicitly read .env).
+    # The CLI entrypoint uses get_settings(), which loads .env via python-dotenv.
+    model_config = SettingsConfigDict(extra="ignore")
 
     co_sci_model: str = Field(default="codex-mini-latest", alias="CO_SCI_MODEL")
     openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
