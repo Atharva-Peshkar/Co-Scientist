@@ -89,6 +89,8 @@ class LambdaAPIClient:
             if not isinstance(raw, dict):
                 raise LambdaAPIError(f"{op_name} returned unexpected payload type: {type(raw).__name__}")
             data = raw.get("data", {})
+            if op_name == "list_instances" and isinstance(data, list):
+                return {"instances": data}
             if isinstance(data, dict):
                 return data
             raise LambdaAPIError(f"{op_name} response missing object 'data' field")
