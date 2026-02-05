@@ -69,7 +69,13 @@ class GenerationAgent:
 
         output: List[Hypothesis] = []
         seen_titles = {self._normalize_title(t) for t in existing_titles}
-        for item in data.get("hypotheses", []):
+        hypotheses = []
+        if isinstance(data, dict):
+            hypotheses = data.get("hypotheses", [])
+        elif isinstance(data, list):
+            hypotheses = data
+
+        for item in hypotheses:
             title = str(item.get("title", "Untitled hypothesis")).strip()
             if not title:
                 continue

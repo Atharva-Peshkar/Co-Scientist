@@ -27,7 +27,13 @@ from co_scientist.research import GapMiningService, ResearchIngestionService
 class CoScientistPipeline:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.llm = CodexClient(model=settings.co_sci_model, api_key=settings.openai_api_key)
+        self.llm = CodexClient(
+            model=settings.co_sci_model,
+            api_key=settings.openai_api_key,
+            timeout_sec=settings.openai_timeout_sec,
+            max_output_tokens=settings.openai_max_output_tokens,
+            temperature=settings.openai_temperature,
+        )
 
         self.ingestion = ResearchIngestionService()
         self.gap_mining = GapMiningService(self.llm)

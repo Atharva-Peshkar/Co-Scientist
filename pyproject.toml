@@ -7,7 +7,7 @@ name = "co-scientist"
 version = "0.1.0"
 description = "Autonomous AI co-scientist powered by Codex 5.3"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.9"
 authors = [
   {name = "Atharva Peshkar"},
   {name = "Codex 5.3"}

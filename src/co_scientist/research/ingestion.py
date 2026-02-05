@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import xml.etree.ElementTree as ET
 from typing import List
 
@@ -64,11 +65,23 @@ class ResearchIngestionService:
 
     def _from_openreview(self, query: str, limit: int) -> List[PaperRecord]:
         url = "https://api.openreview.net/notes"
-        params = {"query": query, "limit": limit, "offset": 0}
+        # OpenReview's query parser is sensitive to very long free-form strings.
+        # Use a short keyword query to keep the endpoint stable.
+        keywords = re.findall(r"[A-Za-z0-9]+", query)[:14]
+        short_query = " ".join(keywords) if keywords else query
+        params = {"query": short_query, "limit": limit, "offset": 0}
         try:
-            r = requests.get(url, params=params, timeout=self.timeout_sec)
-            r.raise_for_status()
-            payload = r.json()
+            payload = None
+            headers = {"User-Agent": "co-scientist/0.1 (+https://github.com/Atharva-Peshkar/Co-Scientist)"}
+            for attempt in range(4):
+                r = requests.get(url, params=params, headers=headers, timeout=self.timeout_sec)
+                if r.status_code == 429 and attempt < 3:
+                    # Rate-limited. Back off and retry.
+                    time.sleep(2**attempt)
+                    continue
+                r.raise_for_status()
+                payload = r.json()
+                break
         except Exception as exc:
             logger.warning("OpenReview ingestion failed: %s", exc)
             return []

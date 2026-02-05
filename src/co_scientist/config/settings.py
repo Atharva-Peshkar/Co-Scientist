@@ -11,8 +11,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    co_sci_model: str = Field(default="codex-mini-latest", alias="CO_SCI_MODEL")
+    co_sci_model: str = Field(default="gpt-5.2-codex", alias="CO_SCI_MODEL")
     openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
+    openai_timeout_sec: float = Field(default=120.0, alias="OPENAI_TIMEOUT_SEC")
+    openai_max_output_tokens: int = Field(default=1800, alias="OPENAI_MAX_OUTPUT_TOKENS")
+    openai_temperature: float = Field(default=0.2, alias="OPENAI_TEMPERATURE")
 
     max_iterations: int = Field(default=3, alias="MAX_ITERATIONS")
     top_k_hypotheses: int = Field(default=5, alias="TOP_K_HYPOTHESES")

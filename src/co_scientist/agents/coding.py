@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import textwrap
 from pathlib import Path
 
@@ -41,25 +42,30 @@ class CodingAgent:
         work = run_dir / "workspace"
         work.mkdir(parents=True, exist_ok=True)
 
-        experiment_code = self.llm.text(
-            system=(
-                "You are a senior ML engineer. Write a self-contained experiment.py script. "
-                "The last stdout line must be JSON metrics."
-            ),
-            prompt=(
-                f"Hypothesis title: {hypothesis.title}\n"
-                f"Hypothesis description: {hypothesis.description}\n"
-                f"Proposal: {hypothesis.proposal}\n"
-                f"Benchmark tasks: {plan.benchmark_tasks}\n"
-                f"Baselines: {plan.baselines}\n"
-                f"Metrics: {plan.metrics}\n"
-                "Use PyTorch or sklearn and synthetic data fallback when dataset is unavailable."
-            ),
+        prompt = (
+            f"Hypothesis title: {hypothesis.title}\n"
+            f"Hypothesis description: {hypothesis.description}\n"
+            f"Proposal: {hypothesis.proposal}\n"
+            f"Benchmark tasks: {plan.benchmark_tasks}\n"
+            f"Baselines: {plan.baselines}\n"
+            f"Metrics: {plan.metrics}\n\n"
+            "Write a single, self-contained Python script named experiment.py.\n"
+            "Hard requirements:\n"
+            "- Output ONLY valid Python code. No markdown. No backticks. No explanation text.\n"
+            "- Must run in a clean virtualenv with only packages from requirements.txt.\n"
+            "- Use GPU if available.\n"
+            "- The final stdout line MUST be a single JSON object with numeric metrics.\n"
         )
+        experiment_code = self._generate_valid_python(prompt)
 
         (work / "experiment.py").write_text(experiment_code, encoding="utf-8")
-        (work / "requirements.txt").write_text("torch\nscikit-learn\nnumpy\nPyYAML\n", encoding="utf-8")
-        (work / "experiment_plan.yaml").write_text(yaml.safe_dump(plan.model_dump(), sort_keys=False), encoding="utf-8")
+        # Keep dependencies minimal but include torchvision for standard vision benchmarks.
+        (work / "requirements.txt").write_text(
+            "torch\ntorchvision\nscikit-learn\nnumpy\nPyYAML\n", encoding="utf-8"
+        )
+        (work / "experiment_plan.yaml").write_text(
+            yaml.safe_dump(plan.model_dump(), sort_keys=False), encoding="utf-8"
+        )
         (work / "run_benchmarks.py").write_text(self._benchmark_runner_script(), encoding="utf-8")
         return work
 
@@ -221,3 +227,44 @@ class CodingAgent:
                 raise SystemExit(main())
             '''
         )
+
+    def _generate_valid_python(self, prompt: str) -> str:
+        system = "You are a senior ML engineer. Return only valid Python code."
+        raw = self.llm.text(system=system, prompt=prompt)
+        code = self._extract_python(raw)
+        try:
+            compile(code, "experiment.py", "exec")
+            return code
+        except SyntaxError as exc:
+            fix_prompt = (
+                "The following experiment.py content has a SyntaxError. "
+                "Return a corrected full script. Output ONLY valid Python code.\n\n"
+                f"SyntaxError: {exc}\n\n"
+                "Broken script:\n"
+                f"{code}\n"
+            )
+            fixed_raw = self.llm.text(system=system, prompt=fix_prompt)
+            fixed = self._extract_python(fixed_raw)
+            compile(fixed, "experiment.py", "exec")
+            return fixed
+
+    @staticmethod
+    def _extract_python(text: str) -> str:
+        text = (text or "").strip()
+        if not text:
+            return ""
+        # Prefer fenced code content if present.
+        m = re.search(r"```(?:python)?\\s*\\n([\\s\\S]*?)\\n```", text, flags=re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        # Otherwise, drop leading non-code lines commonly emitted by LLMs.
+        lines = text.splitlines()
+        starters = ("#!/", "#", "import ", "from ", "def ", "class ", "if ", "try:", "for ", "while ", '"""', "'''")
+        start_idx = 0
+        for i, ln in enumerate(lines):
+            s = ln.lstrip()
+            if s.startswith(starters) or re.match(r"[A-Za-z_][A-Za-z0-9_]*\\s*=", s):
+                start_idx = i
+                break
+        return "\n".join(lines[start_idx:]).strip()
+

@@ -34,8 +34,13 @@ class GapMiningService:
                 ]
             },
         )
+        gaps = []
+        if isinstance(data, dict):
+            gaps = data.get("gaps", [])
+        elif isinstance(data, list):
+            gaps = data
         out: List[GapItem] = []
-        for item in data.get("gaps", [])[:limit]:
+        for item in gaps[:limit]:
             out.append(
                 GapItem(
                     title=str(item.get("title", "Untitled gap")),

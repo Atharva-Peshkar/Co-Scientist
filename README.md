@@ -33,6 +33,9 @@ co-scientist run \
 
 See `.env.example` for required values.
 
+Notes:
+- Use a real Codex model id for `CO_SCI_MODEL` (default: `gpt-5.2-codex`).
+
 ## Collaboration
 
 Use `TEAM_START.md` as the parallel build contract and first task list.

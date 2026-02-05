@@ -20,6 +20,7 @@ cp .env.example .env
 
 Fill `.env` values for:
 - `OPENAI_API_KEY`
+- `CO_SCI_MODEL` (use a Codex model id, default is fine)
 - `LAMBDA_API_KEY`
 - `LAMBDA_SSH_KEY_NAME`
 - `LAMBDA_SSH_KEY_PATH`
@@ -64,4 +65,3 @@ Use `--no-execute-remote` only if doing local dry checks.
 ## 6. Coordination contract
 
 Follow `TEAM_START.md` for shared interfaces and integration checklist.
-

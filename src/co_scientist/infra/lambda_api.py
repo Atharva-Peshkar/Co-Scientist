@@ -4,7 +4,7 @@ import base64
 import json
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import requests
 
@@ -155,7 +155,8 @@ class LambdaAPIClient:
 
     def terminate_all_instances(self) -> None:
         data = self.list_instances()
-        ids = [ins.get("id") for ins in data.get("instances", []) if ins.get("id")]
+        items = data.get("instances", []) if isinstance(data, dict) else []
+        ids = [ins.get("id") for ins in items if isinstance(ins, dict) and ins.get("id")]
         if not ids:
             return
         payload = {"instance_ids": ids}
