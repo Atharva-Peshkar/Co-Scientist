@@ -30,9 +30,9 @@ class CodingAgent:
                 "command_matrix": ["python experiment.py"],
             },
         )
-        raw_commands = [str(x).strip() for x in data.get("command_matrix", []) if str(x).strip()]
-        # Enforce runner contract: the workspace contains experiment.py, so command_matrix must invoke it.
-        commands = [cmd for cmd in raw_commands if "experiment.py" in cmd] or ["python experiment.py"]
+        # Enforce runner contract: the workspace contains only experiment.py + run_benchmarks.py.
+        # For reliability, ignore any extra flags the LLM invents and always run the canonical command.
+        commands = ["python experiment.py"]
         return ExperimentPlan(
             hypothesis_id=hypothesis.id,
             benchmark_tasks=[str(x) for x in data.get("benchmark_tasks", [])],
