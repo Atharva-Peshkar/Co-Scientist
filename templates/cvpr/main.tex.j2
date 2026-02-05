@@ -1,53 +1,62 @@
-\\documentclass[10pt,twocolumn,letterpaper]{article}
-\\usepackage[review]{cvpr}
-\\usepackage{times}
-\\usepackage{epsfig}
-\\usepackage{graphicx}
-\\usepackage{amsmath}
-\\usepackage{amssymb}
-\\usepackage{booktabs}
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[review]{cvpr}
+\usepackage{times}
+\usepackage{epsfig}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
 
-\\title{ {{ title }} }
+\title{ {{ title|default("Untitled Report", true)|latex }} }
 
-\\author{
-{{ author_one }} \\
-\\And
-{{ author_two }}
+\author{
+{{ author_one|default("Unknown", true)|latex }} \\
+\And
+{{ author_two|default("Unknown", true)|latex }}
 }
 
-\\begin{document}
-\\maketitle
+\begin{document}
+\maketitle
 
-\\begin{abstract}
-This report presents an autonomous co-scientist pipeline run for the goal: {{ goal|replace('_','\\_') }}.
-\\end{abstract}
+\begin{abstract}
+This report presents an autonomous co-scientist pipeline run for the goal: {{ goal|default("N/A", true)|latex }}.
+\end{abstract}
 
-\\section{Introduction}
+\section{Introduction}
 We use a multi-agent scientific reasoning system with tournament-based ranking and empirical validation.
 
-\\section{Related Work}
+\section{Related Work}
+{% if related_work %}
 {% for p in related_work %}
-\\textbf{ {{ p.title|replace('_','\\_') }} } ({{ p.venue or 'N/A' }}, {{ p.published_date or 'N/A' }}). \\
+\textbf{ {{ p.title|default("Untitled", true)|latex }} } ({{ p.venue|default("N/A", true)|latex }}, {{ p.published_date|default("N/A", true)|latex }}). \\
 {% endfor %}
+{% else %}
+No related work records were available.
+{% endif %}
 
-\\section{Top Hypotheses}
+\section{Top Hypotheses}
+{% if hypotheses %}
 {% for h in hypotheses %}
-\\subsection{ {{ h.title|replace('_','\\_') }} }
-{{ h.description|replace('_','\\_') }}
+\subsection{ {{ h.title|default("Untitled hypothesis", true)|latex }} }
+{{ h.description|default("No description provided.", true)|latex }}
 
-\\textbf{Elo:} {{ '%.2f'|format(h.elo_score) }}
+\textbf{Elo:} {{ '%.2f'|format(h.elo_score if h.elo_score is not none else 0.0) }}
 
-\\textbf{Verdict:} {{ verdict_map[h.id].verdict if h.id in verdict_map else 'N/A' }}
+{% set verdict = verdict_map.get(h.id) %}
+\textbf{Verdict:} {{ (verdict.verdict if verdict else "N/A")|latex }}
 
-\\textbf{Confidence:} {{ '%.2f'|format(verdict_map[h.id].confidence) if h.id in verdict_map else 'N/A' }}
+\textbf{Confidence:} {{ ('%.2f'|format(verdict.confidence) if verdict and verdict.confidence is not none else "N/A") }}
 
-\\textbf{Reasoning:} {{ verdict_map[h.id].reasoning|replace('_','\\_') if h.id in verdict_map else 'N/A' }}
+\textbf{Reasoning:} {{ (verdict.reasoning if verdict else "N/A")|latex }}
 {% endfor %}
+{% else %}
+No hypotheses were available for this report.
+{% endif %}
 
-\\section{Conclusion}
+\section{Conclusion}
 The co-scientist system generated, ranked, validated, and reported hypotheses in a reproducible workflow.
 
-\\bibliographystyle{ieeenat_fullname}
-\\bibliography{references}
+\bibliographystyle{ieeenat_fullname}
+\bibliography{references}
 
-\\end{document}
+\end{document}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
-from typing import List
 
 import yaml
 
@@ -58,6 +58,166 @@ class CodingAgent:
         )
 
         (work / "experiment.py").write_text(experiment_code, encoding="utf-8")
-        (work / "requirements.txt").write_text("torch\nscikit-learn\nnumpy\n", encoding="utf-8")
+        (work / "requirements.txt").write_text("torch\nscikit-learn\nnumpy\nPyYAML\n", encoding="utf-8")
         (work / "experiment_plan.yaml").write_text(yaml.safe_dump(plan.model_dump(), sort_keys=False), encoding="utf-8")
+        (work / "run_benchmarks.py").write_text(self._benchmark_runner_script(), encoding="utf-8")
         return work
+
+    @staticmethod
+    def _benchmark_runner_script() -> str:
+        return textwrap.dedent(
+            '''\
+            from __future__ import annotations
+
+            import json
+            import os
+            import subprocess
+            import time
+            from pathlib import Path
+            from typing import Any
+
+            import yaml
+
+
+            def _parse_last_json(stdout: str) -> dict[str, Any]:
+                lines = [line.strip() for line in stdout.splitlines() if line.strip()]
+                for line in reversed(lines):
+                    try:
+                        parsed = json.loads(line)
+                    except Exception:
+                        left = line.find("{")
+                        right = line.rfind("}")
+                        if left == -1 or right == -1 or right <= left:
+                            continue
+                        try:
+                            parsed = json.loads(line[left : right + 1])
+                        except Exception:
+                            continue
+                    if isinstance(parsed, dict):
+                        return parsed
+                return {}
+
+
+            def _normalize_matrix(plan: dict[str, Any]) -> list[dict[str, Any]]:
+                raw_commands = [str(x).strip() for x in plan.get("command_matrix", []) if str(x).strip()]
+                if not raw_commands:
+                    raw_commands = ["python experiment.py"]
+
+                raw_seeds = plan.get("seeds", [1])
+                seeds: list[int] = []
+                for value in raw_seeds:
+                    try:
+                        seeds.append(int(value))
+                    except Exception:
+                        continue
+                if not seeds:
+                    seeds = [1]
+
+                items: list[dict[str, Any]] = []
+                for command in raw_commands:
+                    for seed in seeds:
+                        if "{seed}" in command:
+                            resolved = command.replace("{seed}", str(seed))
+                        elif "--seed" in command:
+                            resolved = command
+                        else:
+                            resolved = f"{command} --seed {seed}"
+                        items.append(
+                            {
+                                "base_command": command,
+                                "resolved_command": resolved,
+                                "seed": seed,
+                            }
+                        )
+                return items
+
+
+            def _aggregate_metrics(command_runs: list[dict[str, Any]]) -> dict[str, float]:
+                sums: dict[str, float] = {}
+                counts: dict[str, int] = {}
+                for run in command_runs:
+                    metrics = run.get("metrics") or {}
+                    if not isinstance(metrics, dict):
+                        continue
+                    for key, value in metrics.items():
+                        if isinstance(value, (int, float)):
+                            sums[key] = sums.get(key, 0.0) + float(value)
+                            counts[key] = counts.get(key, 0) + 1
+                return {key: (sums[key] / counts[key]) for key in sums if counts.get(key, 0) > 0}
+
+
+            def main() -> int:
+                plan_path = Path("experiment_plan.yaml")
+                plan: dict[str, Any] = {}
+                if plan_path.exists():
+                    loaded = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        plan = loaded
+
+                matrix = _normalize_matrix(plan)
+                logs_dir = Path("logs")
+                logs_dir.mkdir(parents=True, exist_ok=True)
+
+                command_runs: list[dict[str, Any]] = []
+                for idx, item in enumerate(matrix, start=1):
+                    cmd = str(item["resolved_command"])
+                    seed = int(item["seed"])
+
+                    env = os.environ.copy()
+                    env["CO_SCI_SEED"] = str(seed)
+
+                    started = time.time()
+                    proc = subprocess.run(cmd, shell=True, text=True, capture_output=True, env=env)
+                    duration = time.time() - started
+                    status = "COMPLETED" if proc.returncode == 0 else "FAILED"
+                    metrics = _parse_last_json(proc.stdout)
+
+                    out_path = logs_dir / f"command_{idx:02d}_seed_{seed}.out.log"
+                    err_path = logs_dir / f"command_{idx:02d}_seed_{seed}.err.log"
+                    out_path.write_text(proc.stdout, encoding="utf-8")
+                    err_path.write_text(proc.stderr, encoding="utf-8")
+
+                    command_runs.append(
+                        {
+                            "index": idx,
+                            "seed": seed,
+                            "base_command": item["base_command"],
+                            "resolved_command": cmd,
+                            "status": status,
+                            "exit_code": proc.returncode,
+                            "duration_sec": duration,
+                            "metrics": metrics,
+                            "stdout_log": str(out_path),
+                            "stderr_log": str(err_path),
+                        }
+                    )
+
+                aggregate_metrics = _aggregate_metrics(command_runs)
+                failed = [x for x in command_runs if x.get("status") != "COMPLETED"]
+                summary = {
+                    "aggregate_metrics": aggregate_metrics,
+                    "total_commands": len(command_runs),
+                    "successful_commands": len(command_runs) - len(failed),
+                    "failed_commands": len(failed),
+                    "command_runs": command_runs,
+                }
+                Path("benchmark_results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+                print(json.dumps({"aggregate_metrics": aggregate_metrics}))
+                print(
+                    json.dumps(
+                        {
+                            "aggregate_metrics": aggregate_metrics,
+                            "total_commands": len(command_runs),
+                            "successful_commands": len(command_runs) - len(failed),
+                            "failed_commands": len(failed),
+                        }
+                    )
+                )
+                return 0 if not failed else 1
+
+
+            if __name__ == "__main__":
+                raise SystemExit(main())
+            '''
+        )
