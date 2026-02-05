@@ -49,9 +49,14 @@ class Hypothesis(BaseModel):
     description: str
     rationale: str
     proposal: str
+    parent_id: Optional[str] = None
+    created_iteration: int = 0
     citations: List[str] = Field(default_factory=list)
     evidence: List[EvidenceItem] = Field(default_factory=list)
     critique: str = ""
+    novelty_score: float = 0.0
+    testability_score: float = 0.0
+    feasibility_score: float = 0.0
     elo_score: float = 1200.0
     status: HypothesisStatus = HypothesisStatus.PENDING
 
@@ -60,6 +65,8 @@ class ReviewPass(BaseModel):
     verdict: str
     summary: str
     issues: List[str] = Field(default_factory=list)
+    strengths: List[str] = Field(default_factory=list)
+    risk_flags: List[str] = Field(default_factory=list)
     confidence: float = 0.0
 
 
@@ -79,6 +86,8 @@ class TournamentMatch(BaseModel):
     debate_depth: str
     rationale: str
     winner: str
+    judge_confidence: float = 0.0
+    vote_breakdown: Dict[str, float] = Field(default_factory=dict)
     elo_delta_a: float
     elo_delta_b: float
 
@@ -121,6 +130,8 @@ class HypothesisVerdict(BaseModel):
     hypothesis_id: str
     verdict: str
     confidence: float
+    raw_model_confidence: float = 0.0
+    calibration_notes: List[str] = Field(default_factory=list)
     reasoning: str
 
 

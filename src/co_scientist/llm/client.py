@@ -21,7 +21,7 @@ class CodexClient:
         )
         return response.output_text
 
-    def json(self, prompt: str, system: str, schema_hint: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    def json(self, prompt: str, system: str, schema_hint: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         schema_text = json.dumps(schema_hint or {}, indent=2)
         full_prompt = (
             f"{prompt}\n\n"

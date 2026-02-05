@@ -55,7 +55,15 @@ class CoScientistPipeline:
         self.state_store.save(run_id, state)
 
         for _ in range(self.settings.max_iterations):
-            generated = self.generation.run(goal, state.gaps, state.papers, count=self.settings.top_k_hypotheses)
+            generated = self.generation.run(
+                goal=goal,
+                gaps=state.gaps,
+                papers=state.papers,
+                count=self.settings.top_k_hypotheses,
+                iteration=state.iteration,
+                meta_feedback=(state.meta_review.prompt_feedback if state.meta_review else ""),
+                existing_titles=[h.title for h in state.hypotheses],
+            )
             state.hypotheses.extend(generated)
 
             new_reviews = []
@@ -74,7 +82,11 @@ class CoScientistPipeline:
             )
             state.matches.extend(matches)
 
-            children = self.evolution.run(state.hypotheses, state.reviews)
+            children = self.evolution.run(
+                hypotheses=state.hypotheses,
+                reviews=state.reviews,
+                iteration=state.iteration + 1,
+            )
             state.hypotheses.extend(children)
 
             state.meta_review = self.meta_review.run(state.hypotheses, state.reviews, state.matches)

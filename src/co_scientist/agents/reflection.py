@@ -30,12 +30,54 @@ class ReflectionAgent:
                 "Return six structured reviews."
             ),
             schema_hint={
-                "initial_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
-                "full_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
-                "deep_verification": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
-                "observation_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
-                "simulation_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
-                "recurrent_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
+                "initial_review": {
+                    "verdict": "string",
+                    "summary": "string",
+                    "issues": ["string"],
+                    "strengths": ["string"],
+                    "risk_flags": ["string"],
+                    "confidence": 0.0,
+                },
+                "full_review": {
+                    "verdict": "string",
+                    "summary": "string",
+                    "issues": ["string"],
+                    "strengths": ["string"],
+                    "risk_flags": ["string"],
+                    "confidence": 0.0,
+                },
+                "deep_verification": {
+                    "verdict": "string",
+                    "summary": "string",
+                    "issues": ["string"],
+                    "strengths": ["string"],
+                    "risk_flags": ["string"],
+                    "confidence": 0.0,
+                },
+                "observation_review": {
+                    "verdict": "string",
+                    "summary": "string",
+                    "issues": ["string"],
+                    "strengths": ["string"],
+                    "risk_flags": ["string"],
+                    "confidence": 0.0,
+                },
+                "simulation_review": {
+                    "verdict": "string",
+                    "summary": "string",
+                    "issues": ["string"],
+                    "strengths": ["string"],
+                    "risk_flags": ["string"],
+                    "confidence": 0.0,
+                },
+                "recurrent_review": {
+                    "verdict": "string",
+                    "summary": "string",
+                    "issues": ["string"],
+                    "strengths": ["string"],
+                    "risk_flags": ["string"],
+                    "confidence": 0.0,
+                },
             },
         )
 
@@ -45,7 +87,9 @@ class ReflectionAgent:
                 verdict=str(p.get("verdict", "UNKNOWN")),
                 summary=str(p.get("summary", "")),
                 issues=[str(i) for i in p.get("issues", [])],
-                confidence=float(p.get("confidence", 0.0)),
+                strengths=[str(i) for i in p.get("strengths", [])],
+                risk_flags=[str(i) for i in p.get("risk_flags", [])],
+                confidence=max(0.0, min(1.0, float(p.get("confidence", 0.0)))),
             )
 
         bundle = ReviewBundle(
@@ -57,8 +101,15 @@ class ReflectionAgent:
             simulation_review=parse_pass("simulation_review"),
             recurrent_review=parse_pass("recurrent_review"),
         )
+        if not hypothesis.evidence:
+            bundle.full_review.risk_flags.append("no_evidence_items")
+            bundle.full_review.confidence = min(bundle.full_review.confidence, 0.45)
+        if hypothesis.novelty_score < 0.35:
+            bundle.initial_review.risk_flags.append("low_novelty_signal")
+
         hypothesis.critique = (
             f"Full review: {bundle.full_review.summary}\n"
-            f"Deep verification issues: {', '.join(bundle.deep_verification.issues)}"
+            f"Deep verification issues: {', '.join(bundle.deep_verification.issues)}\n"
+            f"Safety/risk flags: {', '.join(bundle.full_review.risk_flags)}"
         )
         return bundle
