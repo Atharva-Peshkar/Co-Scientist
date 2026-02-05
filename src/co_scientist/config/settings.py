@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    co_sci_model: str = Field(default="codex-5.3", alias="CO_SCI_MODEL")
+    co_sci_model: str = Field(default="codex-mini-latest", alias="CO_SCI_MODEL")
     openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
 
     max_iterations: int = Field(default=3, alias="MAX_ITERATIONS")

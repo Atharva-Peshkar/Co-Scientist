@@ -22,8 +22,8 @@ def run_pipeline(
     configure_logging()
     settings = get_settings()
 
-    if settings.co_sci_model != "codex-5.3":
-        raise typer.BadParameter("CO_SCI_MODEL must be codex-5.3")
+    if settings.co_sci_model != "codex-mini-latest":
+        raise typer.BadParameter("CO_SCI_MODEL must be codex-mini-latest")
 
     parsed_constraints = _parse_constraints(constraints)
     pipeline = CoScientistPipeline(settings)
