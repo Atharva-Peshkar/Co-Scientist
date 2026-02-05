@@ -15,28 +15,47 @@ class CodingAgent:
         self.llm = llm
 
     def build_experiment_plan(self, hypothesis: Hypothesis) -> ExperimentPlan:
+        # Keep the plan compatible with the built-in benchmark runner contract:
+        # `run_benchmarks.py` will run one command for every (task, baseline, seed) combination.
+        allowed_tasks = ["cifar10", "synthetic"]
+        allowed_baselines = ["candidate", "small_cnn"]
         data = self.llm.json(
             system="You design benchmark experiment plans.",
             prompt=(
                 f"Hypothesis:\n{hypothesis.title}\n{hypothesis.description}\n{hypothesis.proposal}\n\n"
                 "Return benchmark_tasks, baselines, seeds, metrics, command_matrix as JSON.\n"
-                "IMPORTANT: command_matrix must only run experiment.py (no other files)."
+                "IMPORTANT:\n"
+                "- command_matrix must only run experiment.py (no other files).\n"
+                "- Choose benchmark_tasks ONLY from: " + ", ".join(allowed_tasks) + "\n"
+                "- Choose baselines ONLY from: " + ", ".join(allowed_baselines) + "\n"
+                "- Include at least one baseline (candidate) and at least one comparator baseline."
             ),
             schema_hint={
-                "benchmark_tasks": ["string"],
-                "baselines": ["string"],
+                "benchmark_tasks": allowed_tasks,
+                "baselines": allowed_baselines,
                 "seeds": [1, 2, 3],
                 "metrics": ["string"],
                 "command_matrix": ["python experiment.py"],
             },
         )
-        # Enforce runner contract: the workspace contains only experiment.py + run_benchmarks.py.
+        # Enforce runner contract: the workspace contains experiment.py + run_benchmarks.py.
         # For reliability, ignore any extra flags the LLM invents and always run the canonical command.
         commands = ["python experiment.py"]
+        tasks = [str(x).strip().lower() for x in data.get("benchmark_tasks", []) if str(x).strip()]
+        tasks = [t for t in tasks if t in allowed_tasks]
+        if not tasks:
+            tasks = ["synthetic"]
+        baselines = [str(x).strip().lower() for x in data.get("baselines", []) if str(x).strip()]
+        baselines = [b for b in baselines if b in allowed_baselines]
+        if "candidate" not in baselines:
+            baselines.insert(0, "candidate")
+        # Ensure at least one non-candidate baseline for comparison.
+        if len(set(baselines)) < 2:
+            baselines.append("small_cnn")
         return ExperimentPlan(
             hypothesis_id=hypothesis.id,
-            benchmark_tasks=[str(x) for x in data.get("benchmark_tasks", [])],
-            baselines=[str(x) for x in data.get("baselines", [])],
+            benchmark_tasks=tasks,
+            baselines=baselines,
             seeds=[int(x) for x in data.get("seeds", [1, 2, 3])],
             metrics=[str(x) for x in data.get("metrics", [])],
             command_matrix=commands,
@@ -59,9 +78,12 @@ class CodingAgent:
             "- Must run in a clean virtualenv with only packages from requirements.txt.\n"
             "- Use GPU if available.\n"
             "- Must accept a --seed integer arg (default 0) and use it to seed RNGs.\n"
+            "- Must accept --task and --baseline string args.\n"
+            "- FORBIDDEN: simulated / fabricated metrics. Every reported metric must be computed from real model outputs.\n"
             "- The final stdout line MUST be a single JSON object with numeric metrics.\n"
+            "- Keep runtime short (target < 2 minutes per run); if using CIFAR-10, use a small epoch count.\n"
         )
-        experiment_code = self._generate_valid_python(prompt)
+        experiment_code = self._generate_compliant_experiment(prompt, plan)
 
         (work / "experiment.py").write_text(experiment_code, encoding="utf-8")
         # Keep dependencies minimal but include torchvision for standard vision benchmarks.
@@ -73,6 +95,63 @@ class CodingAgent:
         )
         (work / "run_benchmarks.py").write_text(self._benchmark_runner_script(), encoding="utf-8")
         return work
+
+    @staticmethod
+    def _validate_experiment_code(code: str, plan: ExperimentPlan) -> list[str]:
+        issues: list[str] = []
+        lowered = (code or "").lower()
+        if re.search(r"\\bsimulat(?:e|ed|ion)\\b", lowered):
+            issues.append("Contains 'simulate'/'simulated' wording (looks like fabricated metrics).")
+        if any(token in lowered for token in ("fake metric", "fabricated", "placeholder metrics")):
+            issues.append("Contains wording that suggests fabricated/placeholder metrics.")
+        for flag in ("--seed", "--task", "--baseline"):
+            if flag not in code:
+                issues.append(f"Missing required CLI flag {flag}.")
+        if "json.dumps" not in code:
+            issues.append("Must print metrics via json.dumps(...) on the final stdout line.")
+        tasks = [str(t).strip().lower() for t in (plan.benchmark_tasks or [])]
+        if any("cifar10" == t for t in tasks):
+            # Heuristic: require concrete CIFAR-10 usage if the plan claims it.
+            if "cifar10" not in lowered or "torchvision" not in lowered:
+                issues.append("Plan includes task=cifar10, but script does not reference torchvision/CIFAR10.")
+        return issues
+
+    def _generate_compliant_experiment(self, prompt: str, plan: ExperimentPlan) -> str:
+        system = "You are a senior ML engineer. Return only valid Python code."
+        raw = self.llm.text(system=system, prompt=prompt)
+        code = self._extract_python(raw)
+        last_issues: list[str] = []
+        for attempt in range(3):
+            try:
+                compile(code, "experiment.py", "exec")
+            except SyntaxError as exc:
+                fix_prompt = (
+                    "The following experiment.py content has a SyntaxError. "
+                    "Return a corrected full script. Output ONLY valid Python code.\n\n"
+                    f"SyntaxError: {exc}\n\n"
+                    "Broken script:\n"
+                    f"{code}\n"
+                )
+                raw = self.llm.text(system=system, prompt=fix_prompt)
+                code = self._extract_python(raw)
+                continue
+
+            issues = self._validate_experiment_code(code, plan)
+            if not issues:
+                return code
+            last_issues = issues
+            fix_prompt = (
+                "Your previous experiment.py violated hard requirements and will be rejected.\n\n"
+                "Violations:\n- "
+                + "\n- ".join(issues)
+                + "\n\nReturn a fully corrected experiment.py. Output ONLY valid Python code.\n\n"
+                "Previous script:\n"
+                f"{code}\n"
+            )
+            raw = self.llm.text(system=system, prompt=fix_prompt)
+            code = self._extract_python(raw)
+
+        raise RuntimeError(f"Failed to generate a compliant experiment.py after 3 attempts: {last_issues}")
 
     @staticmethod
     def _benchmark_runner_script() -> str:
@@ -129,6 +208,13 @@ class CodingAgent:
                 if not raw_commands:
                     raw_commands = ["python experiment.py"]
 
+                tasks = [str(x).strip() for x in plan.get("benchmark_tasks", []) if str(x).strip()]
+                if not tasks:
+                    tasks = ["synthetic"]
+                baselines = [str(x).strip() for x in plan.get("baselines", []) if str(x).strip()]
+                if not baselines:
+                    baselines = ["candidate"]
+
                 raw_seeds = plan.get("seeds", [1])
                 seeds: list[int] = []
                 for value in raw_seeds:
@@ -141,21 +227,35 @@ class CodingAgent:
 
                 items: list[dict[str, Any]] = []
                 for command in raw_commands:
-                    for seed in seeds:
-                        if "{seed}" in command:
-                            resolved = command.replace("{seed}", str(seed))
-                        elif "--seed" in command:
-                            resolved = command
-                        else:
-                            resolved = f"{command} --seed {seed}"
-                        resolved = _rewrite_python_interpreter(resolved)
-                        items.append(
-                            {
-                                "base_command": command,
-                                "resolved_command": resolved,
-                                "seed": seed,
-                            }
-                        )
+                    for task in tasks:
+                        for baseline in baselines:
+                            for seed in seeds:
+                                resolved = command
+                                if "{task}" in resolved:
+                                    resolved = resolved.replace("{task}", str(task))
+                                elif "--task" not in resolved:
+                                    resolved = f"{resolved} --task {task}"
+
+                                if "{baseline}" in resolved:
+                                    resolved = resolved.replace("{baseline}", str(baseline))
+                                elif "--baseline" not in resolved:
+                                    resolved = f"{resolved} --baseline {baseline}"
+
+                                if "{seed}" in resolved:
+                                    resolved = resolved.replace("{seed}", str(seed))
+                                elif "--seed" not in resolved:
+                                    resolved = f"{resolved} --seed {seed}"
+
+                                resolved = _rewrite_python_interpreter(resolved)
+                                items.append(
+                                    {
+                                        "base_command": command,
+                                        "resolved_command": resolved,
+                                        "seed": seed,
+                                        "task": str(task),
+                                        "baseline": str(baseline),
+                                    }
+                                )
                 return items
 
 
@@ -171,6 +271,15 @@ class CodingAgent:
                             sums[key] = sums.get(key, 0.0) + float(value)
                             counts[key] = counts.get(key, 0) + 1
                 return {key: (sums[key] / counts[key]) for key in sums if counts.get(key, 0) > 0}
+
+            def _aggregate_by_config(command_runs: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+                grouped: dict[str, list[dict[str, Any]]] = {}
+                for run in command_runs:
+                    task = str(run.get("task") or "unknown")
+                    baseline = str(run.get("baseline") or "unknown")
+                    key = f"task={task}|baseline={baseline}"
+                    grouped.setdefault(key, []).append(run)
+                return {k: _aggregate_metrics(v) for k, v in grouped.items()}
 
 
             def main() -> int:
@@ -189,6 +298,8 @@ class CodingAgent:
                 for idx, item in enumerate(matrix, start=1):
                     cmd = str(item["resolved_command"])
                     seed = int(item["seed"])
+                    task = str(item.get("task") or "")
+                    baseline = str(item.get("baseline") or "")
 
                     env = os.environ.copy()
                     env["CO_SCI_SEED"] = str(seed)
@@ -208,6 +319,8 @@ class CodingAgent:
                         {
                             "index": idx,
                             "seed": seed,
+                            "task": task,
+                            "baseline": baseline,
                             "base_command": item["base_command"],
                             "resolved_command": cmd,
                             "status": status,
@@ -220,9 +333,11 @@ class CodingAgent:
                     )
 
                 aggregate_metrics = _aggregate_metrics(command_runs)
+                by_config = _aggregate_by_config(command_runs)
                 failed = [x for x in command_runs if x.get("status") != "COMPLETED"]
                 summary = {
                     "aggregate_metrics": aggregate_metrics,
+                    "by_config": by_config,
                     "total_commands": len(command_runs),
                     "successful_commands": len(command_runs) - len(failed),
                     "failed_commands": len(failed),
@@ -235,6 +350,7 @@ class CodingAgent:
                     json.dumps(
                         {
                             "aggregate_metrics": aggregate_metrics,
+                            "by_config": by_config,
                             "total_commands": len(command_runs),
                             "successful_commands": len(command_runs) - len(failed),
                             "failed_commands": len(failed),

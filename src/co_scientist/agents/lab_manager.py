@@ -73,12 +73,9 @@ class LabManagerAgent:
             stderr = self._merge_error_text(stderr, failure_reason)
 
         parsed = self._parse_last_json(stdout)
-        metrics = parsed
+        metrics: Dict[str, Any] = parsed if isinstance(parsed, dict) else {}
         command_summary: Dict[str, Any] = {}
         if isinstance(parsed, dict):
-            aggregate_metrics = parsed.get("aggregate_metrics")
-            if isinstance(aggregate_metrics, dict):
-                metrics = aggregate_metrics
             for key in ("total_commands", "successful_commands", "failed_commands"):
                 if key in parsed and isinstance(parsed[key], (int, float)):
                     command_summary[key] = parsed[key]

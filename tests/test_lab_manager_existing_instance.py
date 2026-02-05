@@ -67,6 +67,6 @@ def test_lab_manager_uses_instance_context_without_launch_or_terminate(monkeypat
     assert result.status == "COMPLETED"
     assert result.instance_id == "i-123"
     assert result.instance_ip == "1.2.3.4"
-    assert result.metrics["acc"] == 0.5
+    assert result.metrics["aggregate_metrics"]["acc"] == 0.5
     assert calls["upload"] == 1
     assert calls["run"] == 1

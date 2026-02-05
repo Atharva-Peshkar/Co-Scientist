@@ -10,8 +10,8 @@ class DummyLLM:
     def json(self, system: str, prompt: str, schema_hint: dict):
         _ = (system, prompt, schema_hint)
         return {
-            "benchmark_tasks": ["toy-task"],
-            "baselines": ["baseline-a"],
+            "benchmark_tasks": ["synthetic"],
+            "baselines": ["candidate", "small_cnn"],
             "seeds": [1, 2],
             "metrics": ["accuracy"],
             "command_matrix": ["python experiment.py"],
@@ -24,6 +24,8 @@ class DummyLLM:
             "import json\n"
             "p = argparse.ArgumentParser()\n"
             "p.add_argument('--seed', type=int, default=0)\n"
+            "p.add_argument('--task', type=str, default='synthetic')\n"
+            "p.add_argument('--baseline', type=str, default='candidate')\n"
             "args = p.parse_args()\n"
             "print('running')\n"
             "print(json.dumps({'accuracy': 0.4 + 0.1 * args.seed}))\n"
