@@ -22,31 +22,49 @@ class LabManagerAgent:
         self._validate_runtime_config()
 
         started = time.time()
-        api = LambdaAPIClient(self.settings.lambda_api_key or "", self.settings.lambda_api_base)
+        api: Optional[LambdaAPIClient] = None
 
         instance_id: Optional[str] = None
-        ip = None
+        ip: Optional[str] = None
         stdout = ""
         stderr = ""
         status = "FAILED"
         exit_code: Optional[int] = None
         failure_reason = ""
+        launched_instance = False
 
         try:
-            launch = api.launch_instance(
-                instance_type=self.settings.lambda_instance_type,
-                region=self.settings.lambda_region,
-                ssh_key_names=[self.settings.lambda_ssh_key_name or ""],
-            )
-            instance_id = str(launch["instance_id"])
-            ip = api.wait_for_ip(instance_id)
+            if self.settings.lambda_host:
+                ip = self.settings.lambda_host
+                instance_id = self.settings.lambda_existing_instance_id
+            elif self.settings.lambda_existing_instance_id:
+                api = LambdaAPIClient(self.settings.lambda_api_key or "", self.settings.lambda_api_base)
+                instance_id = self.settings.lambda_existing_instance_id
+                info = api.get_instance(instance_id)
+                ip = str(info.get("ip") or "").strip() or None
+                if not ip:
+                    raise RuntimeError(f"Existing instance has no public IP: {instance_id}")
+            else:
+                api = LambdaAPIClient(self.settings.lambda_api_key or "", self.settings.lambda_api_base)
+                launch = api.launch_instance(
+                    instance_type=self.settings.lambda_instance_type,
+                    region=self.settings.lambda_region,
+                    ssh_key_names=[self.settings.lambda_ssh_key_name or ""],
+                )
+                instance_id = str(launch["instance_id"])
+                launched_instance = True
+                ip = api.wait_for_ip(instance_id)
+
             ssh = SSHExecutor(
-                hostname=ip,
+                hostname=ip or "",
                 username=self.settings.lambda_username,
                 key_path=self.settings.lambda_ssh_key_path or "",
                 timeout_sec=90,
             )
-            remote_dir = f"/home/{self.settings.lambda_username}/co_scientist_run"
+            remote_dir = (
+                f"/home/{self.settings.lambda_username}/co_scientist_runs/"
+                f"{run_dir.parent.name}/{hypothesis.id}"
+            )
             ssh.upload_dir(workspace_dir, remote_dir)
             cmd = (
                 f"cd {remote_dir} && "
@@ -71,7 +89,8 @@ class LabManagerAgent:
             failure_reason = str(exc)
             status = "FAILED"
         finally:
-            if instance_id:
+            should_terminate = launched_instance or bool(self.settings.lambda_terminate_existing_instance)
+            if should_terminate and instance_id and api is not None:
                 terminated = api.safe_terminate_instance(instance_id)
                 if not terminated:
                     stderr = self._merge_error_text(stderr, "Instance termination failed")
@@ -230,12 +249,28 @@ class LabManagerAgent:
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     def _validate_runtime_config(self) -> None:
+        if not self.settings.lambda_ssh_key_path:
+            raise RuntimeError("LAMBDA_SSH_KEY_PATH is required")
+        # Existing host mode: SSH directly, optional instance termination requires API key + instance id.
+        if self.settings.lambda_host:
+            if self.settings.lambda_terminate_existing_instance:
+                if not self.settings.lambda_api_key:
+                    raise RuntimeError("LAMBDA_API_KEY is required to terminate an existing instance")
+                if not self.settings.lambda_existing_instance_id:
+                    raise RuntimeError("LAMBDA_EXISTING_INSTANCE_ID is required to terminate an existing instance")
+            return
+
+        # Existing instance mode (API lookup for IP).
+        if self.settings.lambda_existing_instance_id:
+            if not self.settings.lambda_api_key:
+                raise RuntimeError("LAMBDA_API_KEY is required to look up an existing instance")
+            return
+
+        # Launch mode (default): requires API and SSH key registration.
         if not self.settings.lambda_api_key:
             raise RuntimeError("LAMBDA_API_KEY is required for real execution")
         if not self.settings.lambda_ssh_key_name:
             raise RuntimeError("LAMBDA_SSH_KEY_NAME is required")
-        if not self.settings.lambda_ssh_key_path:
-            raise RuntimeError("LAMBDA_SSH_KEY_PATH is required")
 
     def _enforce_budget(self, out_root: Path) -> None:
         ledger_path = out_root / "budget_ledger.json"

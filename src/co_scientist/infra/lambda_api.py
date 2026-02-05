@@ -118,6 +118,17 @@ class LambdaAPIClient:
     def list_instances(self) -> Dict[str, Any]:
         return self._request_json(method="GET", path="/instances", payload=None, op_name="list_instances")
 
+    def get_instance(self, instance_id: str) -> Dict[str, Any]:
+        data = self._request_json(
+            method="GET",
+            path=f"/instances/{instance_id}",
+            payload=None,
+            op_name=f"get_instance({instance_id})",
+        )
+        if not isinstance(data, dict):
+            raise LambdaAPIError(f"get_instance returned unexpected payload: {type(data).__name__}")
+        return data
+
     def wait_for_ip(self, instance_id: str, timeout_sec: int = 600, poll_sec: int = 10) -> str:
         start = time.time()
         last_error: Optional[str] = None

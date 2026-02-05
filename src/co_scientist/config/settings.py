@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     lambda_ssh_key_name: Optional[str] = Field(default=None, alias="LAMBDA_SSH_KEY_NAME")
     lambda_ssh_key_path: Optional[str] = Field(default=None, alias="LAMBDA_SSH_KEY_PATH")
     lambda_username: str = Field(default="ubuntu", alias="LAMBDA_USERNAME")
+    lambda_host: Optional[str] = Field(default=None, alias="LAMBDA_HOST")
+    lambda_existing_instance_id: Optional[str] = Field(default=None, alias="LAMBDA_EXISTING_INSTANCE_ID")
+    lambda_terminate_existing_instance: bool = Field(default=False, alias="LAMBDA_TERMINATE_EXISTING_INSTANCE")
 
     run_root: Path = Field(default=Path("outputs"), alias="RUN_ROOT")
     cvpr_template_path: Path = Field(default=Path("templates/cvpr/main.tex.j2"), alias="CVPR_TEMPLATE_PATH")
