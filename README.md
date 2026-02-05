@@ -35,6 +35,9 @@ See `.env.example` for required values.
 
 Notes:
 - Use a real Codex model id for `CO_SCI_MODEL` (default: `gpt-5.2-codex`).
+- Execution modes:
+  - Launch-on-demand (default): set `LAMBDA_API_KEY`, `LAMBDA_SSH_KEY_NAME`, `LAMBDA_SSH_KEY_PATH`, `LAMBDA_INSTANCE_TYPE`, `LAMBDA_REGION`.
+  - Attach to an existing instance: set `LAMBDA_HOST` + `LAMBDA_SSH_KEY_PATH` (optional: `LAMBDA_EXISTING_INSTANCE_ID`). By default the agent will not terminate an existing instance.
 
 ## Collaboration
 
