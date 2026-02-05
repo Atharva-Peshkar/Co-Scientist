@@ -17,7 +17,7 @@ This branch bootstraps a real end-to-end foundation with:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e .
 cp .env.example .env
 ```
 
