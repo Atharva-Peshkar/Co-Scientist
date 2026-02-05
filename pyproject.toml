@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "co-scientist"
+version = "0.1.0"
+description = "Autonomous AI co-scientist powered by Codex 5.3"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+  {name = "Atharva Peshkar"},
+  {name = "Codex 5.3"}
+]
+dependencies = [
+  "openai>=1.50.0",
+  "pydantic>=2.8.0",
+  "pydantic-settings>=2.4.0",
+  "requests>=2.32.0",
+  "paramiko>=3.4.0",
+  "PyYAML>=6.0.1",
+  "numpy>=1.26.0",
+  "scikit-learn>=1.5.0",
+  "jinja2>=3.1.4",
+  "typer>=0.12.3",
+  "rich>=13.7.1",
+  "python-dotenv>=1.0.1",
+  "langgraph>=0.2.35"
+]
+
+[project.scripts]
+co-scientist = "co_scientist.cli.main:app"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

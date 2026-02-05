@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any, Dict, List, Optional
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+
+
+class HypothesisStatus(str, Enum):
+    PENDING = "PENDING"
+    REVIEWED = "REVIEWED"
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class PaperSource(str, Enum):
+    ARXIV = "arxiv"
+    OPENREVIEW = "openreview"
+    CVF = "cvf"
+    PMLR = "pmlr"
+    ACL = "acl"
+    OTHER = "other"
+
+
+class PaperRecord(BaseModel):
+    id: str
+    title: str
+    abstract: str
+    authors: List[str] = Field(default_factory=list)
+    venue: Optional[str] = None
+    published_date: Optional[str] = None
+    url: Optional[str] = None
+    source: PaperSource = PaperSource.OTHER
+
+
+class EvidenceItem(BaseModel):
+    claim: str
+    source_id: str
+    source_url: str
+    source_date: Optional[str] = None
+    confidence: float = 0.0
+
+
+class Hypothesis(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid4()))
+    title: str
+    description: str
+    rationale: str
+    proposal: str
+    citations: List[str] = Field(default_factory=list)
+    evidence: List[EvidenceItem] = Field(default_factory=list)
+    critique: str = ""
+    elo_score: float = 1200.0
+    status: HypothesisStatus = HypothesisStatus.PENDING
+
+
+class ReviewPass(BaseModel):
+    verdict: str
+    summary: str
+    issues: List[str] = Field(default_factory=list)
+    confidence: float = 0.0
+
+
+class ReviewBundle(BaseModel):
+    hypothesis_id: str
+    initial_review: ReviewPass
+    full_review: ReviewPass
+    deep_verification: ReviewPass
+    observation_review: ReviewPass
+    simulation_review: ReviewPass
+    recurrent_review: ReviewPass
+
+
+class TournamentMatch(BaseModel):
+    hypothesis_a: str
+    hypothesis_b: str
+    debate_depth: str
+    rationale: str
+    winner: str
+    elo_delta_a: float
+    elo_delta_b: float
+
+
+class GapItem(BaseModel):
+    title: str
+    description: str
+    impact_score: float
+    testability_score: float
+
+
+class ExperimentPlan(BaseModel):
+    hypothesis_id: str
+    benchmark_tasks: List[str] = Field(default_factory=list)
+    baselines: List[str] = Field(default_factory=list)
+    seeds: List[int] = Field(default_factory=lambda: [1, 2, 3])
+    metrics: List[str] = Field(default_factory=list)
+    command_matrix: List[str] = Field(default_factory=list)
+
+
+class ExperimentArtifact(BaseModel):
+    path: str
+    artifact_type: str
+
+
+class ExperimentRun(BaseModel):
+    hypothesis_id: str
+    instance_id: Optional[str] = None
+    instance_ip: Optional[str] = None
+    status: str
+    stdout: str = ""
+    stderr: str = ""
+    metrics: Dict[str, Any] = Field(default_factory=dict)
+    artifacts: List[ExperimentArtifact] = Field(default_factory=list)
+    duration_sec: Optional[float] = None
+    cost_usd: Optional[float] = None
+
+
+class HypothesisVerdict(BaseModel):
+    hypothesis_id: str
+    verdict: str
+    confidence: float
+    reasoning: str
+
+
+class MetaReview(BaseModel):
+    summary: str
+    recurring_issues: List[str] = Field(default_factory=list)
+    prompt_feedback: str = ""
+    research_overview: str = ""
+
+
+class ResearchState(BaseModel):
+    goal: str
+    constraints: Dict[str, Any] = Field(default_factory=dict)
+    papers: List[PaperRecord] = Field(default_factory=list)
+    gaps: List[GapItem] = Field(default_factory=list)
+    hypotheses: List[Hypothesis] = Field(default_factory=list)
+    reviews: List[ReviewBundle] = Field(default_factory=list)
+    matches: List[TournamentMatch] = Field(default_factory=list)
+    experiment_plans: List[ExperimentPlan] = Field(default_factory=list)
+    runs: List[ExperimentRun] = Field(default_factory=list)
+    verdicts: List[HypothesisVerdict] = Field(default_factory=list)
+    meta_review: Optional[MetaReview] = None
+    iteration: int = 0

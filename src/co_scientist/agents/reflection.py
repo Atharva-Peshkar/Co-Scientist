@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from typing import List
+
+from co_scientist.llm.client import CodexClient
+from co_scientist.models import Hypothesis, PaperRecord, ReviewBundle, ReviewPass
+
+
+class ReflectionAgent:
+    def __init__(self, llm: CodexClient) -> None:
+        self.llm = llm
+
+    def run(self, hypothesis: Hypothesis, papers: List[PaperRecord]) -> ReviewBundle:
+        paper_text = "\n".join(
+            f"- {p.title} ({p.venue or 'n/a'}, {p.published_date or 'n/a'}): {p.abstract[:300]}"
+            for p in papers[:40]
+        )
+        data = self.llm.json(
+            system=(
+                "You are the Reflection Agent. Run six review passes: initial, full, deep verification, "
+                "observation, simulation, recurrent/tournament."
+            ),
+            prompt=(
+                f"Hypothesis title: {hypothesis.title}\n"
+                f"Description: {hypothesis.description}\n"
+                f"Rationale: {hypothesis.rationale}\n"
+                f"Proposal: {hypothesis.proposal}\n\n"
+                "Paper context:\n"
+                f"{paper_text}\n\n"
+                "Return six structured reviews."
+            ),
+            schema_hint={
+                "initial_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
+                "full_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
+                "deep_verification": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
+                "observation_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
+                "simulation_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
+                "recurrent_review": {"verdict": "string", "summary": "string", "issues": ["string"], "confidence": 0.0},
+            },
+        )
+
+        def parse_pass(key: str) -> ReviewPass:
+            p = data.get(key, {})
+            return ReviewPass(
+                verdict=str(p.get("verdict", "UNKNOWN")),
+                summary=str(p.get("summary", "")),
+                issues=[str(i) for i in p.get("issues", [])],
+                confidence=float(p.get("confidence", 0.0)),
+            )
+
+        bundle = ReviewBundle(
+            hypothesis_id=hypothesis.id,
+            initial_review=parse_pass("initial_review"),
+            full_review=parse_pass("full_review"),
+            deep_verification=parse_pass("deep_verification"),
+            observation_review=parse_pass("observation_review"),
+            simulation_review=parse_pass("simulation_review"),
+            recurrent_review=parse_pass("recurrent_review"),
+        )
+        hypothesis.critique = (
+            f"Full review: {bundle.full_review.summary}\n"
+            f"Deep verification issues: {', '.join(bundle.deep_verification.issues)}"
+        )
+        return bundle

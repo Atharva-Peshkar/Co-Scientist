@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import logging
+import re
+import xml.etree.ElementTree as ET
+from typing import List
+
+import requests
+
+from co_scientist.models import PaperRecord, PaperSource
+
+logger = logging.getLogger(__name__)
+
+
+class ResearchIngestionService:
+    def __init__(self, timeout_sec: int = 20) -> None:
+        self.timeout_sec = timeout_sec
+
+    def ingest(self, query: str, limit_per_source: int = 20) -> List[PaperRecord]:
+        papers: List[PaperRecord] = []
+        papers.extend(self._from_arxiv(query, limit_per_source))
+        papers.extend(self._from_openreview(query, limit_per_source))
+        papers.extend(self._from_pmlr(query, limit_per_source))
+        papers.extend(self._from_cvf(query, limit_per_source))
+        return self._dedupe(papers)
+
+    def _from_arxiv(self, query: str, limit: int) -> List[PaperRecord]:
+        url = (
+            "http://export.arxiv.org/api/query?search_query=all:"
+            + requests.utils.quote(query)
+            + f"&start=0&max_results={limit}&sortBy=submittedDate&sortOrder=descending"
+        )
+        try:
+            r = requests.get(url, timeout=self.timeout_sec)
+            r.raise_for_status()
+            root = ET.fromstring(r.text)
+        except Exception as exc:
+            logger.warning("arXiv ingestion failed: %s", exc)
+            return []
+
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        items: List[PaperRecord] = []
+        for entry in root.findall("atom:entry", ns):
+            item_id = entry.findtext("atom:id", default="", namespaces=ns)
+            title = (entry.findtext("atom:title", default="", namespaces=ns) or "").strip()
+            summary = (entry.findtext("atom:summary", default="", namespaces=ns) or "").strip()
+            published = entry.findtext("atom:published", default=None, namespaces=ns)
+            authors = [a.findtext("atom:name", default="", namespaces=ns) for a in entry.findall("atom:author", ns)]
+            if not title:
+                continue
+            items.append(
+                PaperRecord(
+                    id=item_id or title,
+                    title=title,
+                    abstract=summary,
+                    authors=[a for a in authors if a],
+                    venue="arXiv",
+                    published_date=published,
+                    url=item_id,
+                    source=PaperSource.ARXIV,
+                )
+            )
+        return items
+
+    def _from_openreview(self, query: str, limit: int) -> List[PaperRecord]:
+        url = "https://api.openreview.net/notes"
+        params = {"query": query, "limit": limit, "offset": 0}
+        try:
+            r = requests.get(url, params=params, timeout=self.timeout_sec)
+            r.raise_for_status()
+            payload = r.json()
+        except Exception as exc:
+            logger.warning("OpenReview ingestion failed: %s", exc)
+            return []
+
+        notes = payload.get("notes", []) if isinstance(payload, dict) else []
+        items: List[PaperRecord] = []
+        for note in notes:
+            content = note.get("content", {})
+            title = self._extract_field(content, "title")
+            abstract = self._extract_field(content, "abstract")
+            authors = self._extract_list(content, "authors")
+            if not title:
+                continue
+            note_id = note.get("id") or title
+            cdate = note.get("cdate")
+            date = str(cdate) if cdate else None
+            items.append(
+                PaperRecord(
+                    id=note_id,
+                    title=title,
+                    abstract=abstract,
+                    authors=authors,
+                    venue="OpenReview",
+                    published_date=date,
+                    url=f"https://openreview.net/forum?id={note_id}",
+                    source=PaperSource.OPENREVIEW,
+                )
+            )
+        return items
+
+    def _from_pmlr(self, query: str, limit: int) -> List[PaperRecord]:
+        url = "https://proceedings.mlr.press/"
+        try:
+            r = requests.get(url, timeout=self.timeout_sec)
+            r.raise_for_status()
+            html = r.text
+        except Exception as exc:
+            logger.warning("PMLR ingestion failed: %s", exc)
+            return []
+
+        titles = re.findall(r"<a href=\"(v\d+/.+?\.html)\">([^<]+)</a>", html)
+        items: List[PaperRecord] = []
+        lowered_query = query.lower()
+        for href, title in titles:
+            if lowered_query not in title.lower():
+                continue
+            items.append(
+                PaperRecord(
+                    id=href,
+                    title=title.strip(),
+                    abstract="",
+                    authors=[],
+                    venue="PMLR",
+                    published_date=None,
+                    url=f"https://proceedings.mlr.press/{href}",
+                    source=PaperSource.PMLR,
+                )
+            )
+            if len(items) >= limit:
+                break
+        return items
+
+    def _from_cvf(self, query: str, limit: int) -> List[PaperRecord]:
+        url = "https://openaccess.thecvf.com/menu"
+        try:
+            r = requests.get(url, timeout=self.timeout_sec)
+            r.raise_for_status()
+            html = r.text
+        except Exception as exc:
+            logger.warning("CVF ingestion failed: %s", exc)
+            return []
+
+        pattern = re.compile(r"href='([^']+)'[^>]*>([^<]+)</a>")
+        matches = pattern.findall(html)
+        items: List[PaperRecord] = []
+        lowered_query = query.lower()
+        for href, text in matches:
+            title = text.strip()
+            if lowered_query not in title.lower():
+                continue
+            full_url = href if href.startswith("http") else f"https://openaccess.thecvf.com/{href.lstrip('/')}"
+            items.append(
+                PaperRecord(
+                    id=href,
+                    title=title,
+                    abstract="",
+                    authors=[],
+                    venue="CVF",
+                    published_date=None,
+                    url=full_url,
+                    source=PaperSource.CVF,
+                )
+            )
+            if len(items) >= limit:
+                break
+        return items
+
+    @staticmethod
+    def _extract_field(content: dict, key: str) -> str:
+        value = content.get(key)
+        if isinstance(value, dict):
+            return str(value.get("value", ""))
+        if isinstance(value, list):
+            return " ".join(str(v) for v in value)
+        return str(value or "")
+
+    @staticmethod
+    def _extract_list(content: dict, key: str) -> List[str]:
+        value = content.get(key)
+        if isinstance(value, dict):
+            v = value.get("value", [])
+            if isinstance(v, list):
+                return [str(x) for x in v]
+            return [str(v)]
+        if isinstance(value, list):
+            return [str(x) for x in value]
+        return []
+
+    @staticmethod
+    def _dedupe(papers: List[PaperRecord]) -> List[PaperRecord]:
+        by_key = {}
+        for p in papers:
+            key = (p.title.lower().strip(), p.source.value)
+            if key not in by_key:
+                by_key[key] = p
+        return list(by_key.values())
