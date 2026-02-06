@@ -104,7 +104,7 @@ class PipelineNodes:
         self.coding = CodingAgent(self.llm)
         self.lab = LabManagerAgent(settings)
         self.verdicts_engine = VerdictEngine(self.llm)
-        self.paper_writer = PaperWriterAgent(LatexBuilder(settings.cvpr_template_path), self.llm)
+        self.paper_writer = PaperWriterAgent(LatexBuilder(settings.paper_template_path), self.llm)
         self.state_store = StateStore(settings.run_root)
 
     # -- helpers to bridge PipelineState <-> ResearchState --

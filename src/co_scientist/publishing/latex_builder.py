@@ -34,7 +34,7 @@ class LatexBuilder:
         benchmark_rows = self._benchmark_rows(run_results)
 
         tex = template.render(
-            title="Codex 5.3 Co-Scientist Report",
+            title="Co-Scientist Research Report",
             goal=goal or "N/A",
             abstract_text=abstract_text or f"This report presents an autonomous co-scientist pipeline run for the goal: {goal or 'N/A'}.",
             constraints_text=constraints_text,

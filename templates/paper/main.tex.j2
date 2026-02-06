@@ -1,0 +1,142 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{times}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+
+\title{ {{ title|default("Untitled Report", true)|latex }} }
+\author{ {{ author_one|default("Unknown", true)|latex }} \and {{ author_two|default("Codex 5.3", true)|latex }} }
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+{{ abstract_text|default("No abstract available.", true)|latex }}
+\end{abstract}
+
+\section{Introduction}
+This work investigates the following research goal: \emph{ {{ goal|default("N/A", true)|latex }} }.
+{% if constraints_text %}
+The investigation is subject to the following constraints: {{ constraints_text|latex }}.
+{% endif %}
+
+We employ an autonomous multi-agent co-scientist system powered by large language models (LLMs) to systematically generate, evaluate, and validate scientific hypotheses. The system performs literature review across multiple academic sources, identifies research gaps, generates novel hypotheses with evidence grounding, and ranks them through an Elo-based tournament. Top-ranked hypotheses are translated into executable experiment code, benchmarked on real hardware, and analyzed to produce empirical verdicts.
+
+Our pipeline ingested {{ num_papers|default(0, true) }} papers, generated {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts through automated experimentation.
+
+\section{Related Work}
+{% if related_work %}
+We surveyed recent literature relevant to the research goal. Key works include:
+\begin{itemize}
+{% for p in related_work %}
+\item \textbf{ {{ p.title|default("Untitled", true)|latex }} } ({{ p.venue|default("N/A", true)|latex }}, {{ p.published_date|default("N/A", true)|latex }}).
+{% if p.abstract %}{{ p.abstract[:200]|latex }}{% if p.abstract|length > 200 %}...{% endif %}{% endif %}
+{% endfor %}
+\end{itemize}
+{% else %}
+No related work records were available.
+{% endif %}
+
+\section{Methodology}
+Our co-scientist system consists of the following components:
+
+\textbf{Research Ingestion.} We query academic sources (arXiv, Semantic Scholar, OpenReview, PMLR, CVF) with keyword-extracted search terms. Papers are deduplicated across sources.
+
+\textbf{Gap Mining.} An LLM analyzes the collected literature to identify unresolved research gaps, scoring each by impact and testability.
+
+\textbf{Hypothesis Generation.} A generation agent produces novel, testable hypotheses grounded in literature evidence. Hypotheses undergo multi-pass reflection and review.
+
+\textbf{Tournament Ranking.} Hypotheses are embedded via TF-IDF and ranked through an Elo tournament with proximity-aware pairing.
+
+\textbf{Evolution.} Top hypotheses spawn child hypotheses through strategies including grounding enhancement, combination, simplification, and divergent ideation.
+
+\textbf{Experiment Execution.} A coding agent generates self-contained experiment scripts with integrity validation. Scripts are executed on a remote GPU instance.
+
+\textbf{Verdict Analysis.} Empirical results are evaluated with confidence calibration that accounts for run health, metric validity, and error signals.
+
+\section{Top Hypotheses}
+{% if hypotheses %}
+{% for h in hypotheses %}
+\subsection{ {{ h.title|default("Untitled hypothesis", true)|latex }} }
+{{ h.description|default("No description provided.", true)|latex }}
+
+\textbf{Rationale:} {{ h.rationale|default("N/A", true)|latex }}
+
+\textbf{Proposal:} {{ h.proposal|default("N/A", true)|latex }}
+
+\textbf{Elo Score:} {{ '%.2f'|format(h.elo_score if h.elo_score is not none else 0.0) }} \quad
+\textbf{Novelty:} {{ '%.2f'|format(h.novelty_score if h.novelty_score is not none else 0.0) }} \quad
+\textbf{Testability:} {{ '%.2f'|format(h.testability_score if h.testability_score is not none else 0.0) }} \quad
+\textbf{Feasibility:} {{ '%.2f'|format(h.feasibility_score if h.feasibility_score is not none else 0.0) }}
+
+{% set verdict = verdict_map.get(h.id) %}
+{% if verdict %}
+\textbf{Verdict:} {{ verdict.verdict|latex }} (confidence={{ '%.2f'|format(verdict.confidence) }})
+
+\textbf{Reasoning:} {{ verdict.reasoning|default("N/A", true)|latex }}
+{% else %}
+\textbf{Verdict:} N/A
+{% endif %}
+
+{% endfor %}
+{% else %}
+No hypotheses were available for this report.
+{% endif %}
+
+\section{Experimental Setup}
+Experiments were executed on a remote GPU instance. Each hypothesis was benchmarked using an automatically generated experiment script that sweeps over:
+\begin{itemize}
+\item \textbf{Tasks}: Vision classification benchmarks (e.g., CIFAR-10, CIFAR-100, SVHN, STL-10, FashionMNIST)
+\item \textbf{Baselines}: Candidate architecture (from hypothesis) vs.\ comparator models
+\item \textbf{Seeds}: Multiple random seeds for statistical robustness
+\end{itemize}
+All reported metrics (top-1 accuracy, parameter count, MACs, CPU latency) are computed from real model outputs.
+
+\section{Results}
+{% if benchmark_rows %}
+Table~\ref{tab:benchmarks} summarizes the benchmark results aggregated across seeds.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{llrrrr}
+\toprule
+Task & Baseline & Top-1 & Params (M) & MACs (M) & Latency (ms) \\
+\midrule
+{% for row in benchmark_rows %}
+{{ row.task|latex }} & {{ row.baseline|latex }} &
+{% if row.top1 is not none %}{{ '%.3f'|format(row.top1) }}{% else %}N/A{% endif %} &
+{% if row.params_m is not none %}{{ '%.3f'|format(row.params_m) }}{% else %}N/A{% endif %} &
+{% if row.macs_m is not none %}{{ '%.1f'|format(row.macs_m) }}{% else %}N/A{% endif %} &
+{% if row.latency_ms is not none %}{{ '%.2f'|format(row.latency_ms) }}{% else %}N/A{% endif %} \\
+{% endfor %}
+\bottomrule
+\end{tabular}
+\caption{Benchmark results from automated experiment execution.}
+\label{tab:benchmarks}
+\end{table}
+{% else %}
+No benchmark results were available for this run.
+{% endif %}
+
+{% if hypotheses and verdict_map %}
+\subsection{Verdict Summary}
+\begin{itemize}
+{% for h in hypotheses %}
+{% set verdict = verdict_map.get(h.id) %}
+{% if verdict %}
+\item \textbf{ {{ h.title|latex }} }: {{ verdict.verdict|latex }} (confidence={{ '%.2f'|format(verdict.confidence) }}).
+{% if verdict.reasoning %}{{ verdict.reasoning[:300]|latex }}{% if verdict.reasoning|length > 300 %}...{% endif %}{% endif %}
+{% endif %}
+{% endfor %}
+\end{itemize}
+{% endif %}
+
+\section{Conclusion}
+We presented an autonomous co-scientist system that generates, evaluates, and empirically validates research hypotheses in a fully automated pipeline. The system ingested {{ num_papers|default(0, true) }} papers, generated and ranked {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts via real GPU experimentation.
+
+\end{document}

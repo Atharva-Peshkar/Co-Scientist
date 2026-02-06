@@ -116,7 +116,7 @@ class PaperWriterAgent:
         verdict_text = "; ".join(f"{v.verdict}({v.confidence:.2f})" for v in verdicts[:5]) if verdicts else "none"
         try:
             return self.llm.text(
-                system="You write concise scientific abstracts for CVPR-style papers. 150-250 words. No markdown.",
+                system="You write concise scientific abstracts for research papers. 150-250 words. No markdown.",
                 prompt=(
                     f"Research goal: {goal}\n"
                     f"Top hypotheses: {hyp_text}\n"

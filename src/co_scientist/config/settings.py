@@ -42,7 +42,9 @@ class Settings(BaseSettings):
     lambda_target_instance_ip: Optional[str] = Field(default=None, alias="LAMBDA_TARGET_INSTANCE_IP")
 
     run_root: Path = Field(default=Path("outputs"), alias="RUN_ROOT")
-    cvpr_template_path: Path = Field(default=Path("templates/cvpr/main.tex.j2"), alias="CVPR_TEMPLATE_PATH")
+    paper_template_path: Path = Field(default=Path("templates/paper/main.tex.j2"), alias="PAPER_TEMPLATE_PATH")
+    # Backwards compat alias
+    cvpr_template_path: Path = Field(default=Path("templates/paper/main.tex.j2"), alias="CVPR_TEMPLATE_PATH")
 
 
 def get_settings() -> Settings:
