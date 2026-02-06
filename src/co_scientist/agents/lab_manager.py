@@ -340,6 +340,55 @@ class LabManagerAgent:
                 f"Daily budget exceeded: spent={spent}, cap={self.settings.max_daily_budget_usd}"
             )
 
+    def compile_latex_remote(self, paper_dir: Path) -> None:
+        """Upload paper/ to the Lambda instance, compile LaTeX, and download the PDF."""
+        import logging
+        logger = logging.getLogger(__name__)
+
+        instance_id, ip, key_path = self._resolve_target_instance()
+        ssh = SSHExecutor(
+            hostname=ip,
+            username=self.settings.lambda_username,
+            key_path=key_path,
+            timeout_sec=90,
+        )
+        remote_dir = (
+            f"/home/{self.settings.lambda_username}/co_scientist_runs/"
+            f"paper_compile_{int(time.time())}"
+        )
+        ssh.upload_dir(paper_dir, remote_dir)
+        cmd = (
+            f"cd {remote_dir} && "
+            "( which pdflatex > /dev/null 2>&1 || "
+            "  ( sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq texlive-latex-base texlive-fonts-recommended texlive-latex-extra > /dev/null 2>&1 ) "
+            ") && "
+            "pdflatex -interaction=nonstopmode main.tex && "
+            "pdflatex -interaction=nonstopmode main.tex"
+        )
+        try:
+            stdout, stderr, exit_code = ssh.run(command=cmd, hard_timeout_sec=300)
+            if exit_code != 0:
+                logger.warning("Remote pdflatex failed (exit %d): %s", exit_code, stderr[-500:])
+        except Exception as exc:
+            logger.warning("Remote pdflatex exception: %s", exc)
+            return
+
+        # Download the compiled PDF
+        try:
+            with ssh._connect() as client:
+                sftp = client.open_sftp()
+                try:
+                    remote_pdf = f"{remote_dir}/main.pdf"
+                    local_pdf = paper_dir / "main.pdf"
+                    sftp.get(remote_pdf, str(local_pdf))
+                    logger.info("Downloaded compiled PDF to %s", local_pdf)
+                except Exception as exc:
+                    logger.warning("Could not download PDF: %s", exc)
+                finally:
+                    sftp.close()
+        except Exception as exc:
+            logger.warning("PDF download failed: %s", exc)
+
     @staticmethod
     def _record_spend(out_root: Path, amount: float) -> None:
         ledger_path = out_root / "budget_ledger.json"

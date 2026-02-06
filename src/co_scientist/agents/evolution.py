@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 from math import ceil
-from typing import Dict, List
+from typing import Any, Dict, List, Optional
 
 from co_scientist.llm.client import CodexClient
 from co_scientist.models import Hypothesis, ReviewBundle
+
+
+def _format_constraints(constraints: Dict[str, Any]) -> str:
+    if not constraints:
+        return "None"
+    if "text" in constraints and len(constraints) == 1:
+        return str(constraints["text"])
+    return "\n".join(f"- {k}: {v}" for k, v in constraints.items()) or "None"
 
 
 class EvolutionAgent:
@@ -17,6 +25,7 @@ class EvolutionAgent:
         reviews: List[ReviewBundle],
         max_children: int = 4,
         iteration: int = 0,
+        constraints: Optional[Dict[str, Any]] = None,
     ) -> List[Hypothesis]:
         if not hypotheses:
             return []
@@ -46,6 +55,7 @@ class EvolutionAgent:
             partner = top[(idx + 1) % len(top)] if len(top) > 1 else parent
             strategy = strategies[idx % len(strategies)]
 
+            constraints_text = _format_constraints(constraints or {})
             data = self.llm.json(
                 system=(
                     "You are the Evolution Agent. Create a child hypothesis that fixes flaws while preserving novelty. "
@@ -53,10 +63,12 @@ class EvolutionAgent:
                 ),
                 prompt=(
                     f"Evolution strategy: {strategy}\n\n"
+                    f"Constraints:\n{constraints_text}\n\n"
                     f"Parent hypothesis:\n{parent.title}\n{parent.description}\n{parent.proposal}\n\n"
                     f"Secondary inspiration hypothesis:\n{partner.title}\n{partner.description}\n{partner.proposal}\n\n"
                     f"Critique:\n{critique}\n\n"
-                    "Return JSON {title, description, rationale, proposal, citations, novelty_score, testability_score, feasibility_score}."
+                    "Return JSON {title, description, rationale, proposal, citations, novelty_score, testability_score, feasibility_score}. "
+                    "Respect all constraints."
                 ),
                 schema_hint={
                     "title": "string",

@@ -6,7 +6,7 @@ from co_scientist.models import Hypothesis, HypothesisVerdict, PaperRecord
 
 
 class DummyBuilder:
-    def build(self, goal, papers, hypotheses, verdicts, run_results, out_dir: Path):
+    def build(self, goal, papers, hypotheses, verdicts, run_results, out_dir: Path, **kwargs):
         _ = (goal, papers, hypotheses, verdicts, run_results)
         out_dir.mkdir(parents=True, exist_ok=True)
         path = out_dir / "main.tex"

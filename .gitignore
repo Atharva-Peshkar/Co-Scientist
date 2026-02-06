@@ -12,3 +12,7 @@ outputs/
 .DS_Store
 keys/
 COFOUNDER_AGENT_STARTER_CONTEXT.md
+node_modules/
+.vite/
+frontend/node_modules/
+frontend/dist/

@@ -1,10 +1,22 @@
 from __future__ import annotations
 
+import json
 import re
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from co_scientist.llm.client import CodexClient
 from co_scientist.models import EvidenceItem, GapItem, Hypothesis, PaperRecord
+
+
+def _format_constraints(constraints: Dict[str, Any]) -> str:
+    if not constraints:
+        return "None"
+    if "text" in constraints and len(constraints) == 1:
+        return str(constraints["text"])
+    parts: List[str] = []
+    for k, v in constraints.items():
+        parts.append(f"- {k}: {v}")
+    return "\n".join(parts) if parts else "None"
 
 
 class GenerationAgent:
@@ -20,8 +32,10 @@ class GenerationAgent:
         iteration: int = 0,
         meta_feedback: str = "",
         existing_titles: Optional[List[str]] = None,
+        constraints: Optional[Dict[str, Any]] = None,
     ) -> List[Hypothesis]:
         existing_titles = existing_titles or []
+        constraints_text = _format_constraints(constraints or {})
         gap_text = "\n".join(f"- {g.title}: {g.description}" for g in gaps[:10])
         paper_text = "\n".join(
             f"- [{p.source.value}] {p.title} ({p.published_date or 'n/a'}) :: {p.abstract[:280]}"
@@ -35,12 +49,14 @@ class GenerationAgent:
             ),
             prompt=(
                 f"Research goal:\n{goal}\n\n"
+                f"Constraints:\n{constraints_text}\n\n"
                 f"Known gaps:\n{gap_text}\n\n"
                 f"Paper context:\n{paper_text}\n\n"
                 f"Existing hypotheses to avoid duplicating:\n{existing_text}\n\n"
                 f"Meta-review feedback from previous iteration:\n{meta_feedback or 'None'}\n\n"
                 f"Generate {count * 2} high-quality hypotheses first, then internally prioritize the best {count}. "
-                "Every hypothesis must include at least 2 evidence items and measurable benchmark outcomes."
+                "Every hypothesis must include at least 2 evidence items and measurable benchmark outcomes. "
+                "Respect all constraints listed above when designing proposals."
             ),
             schema_hint={
                 "hypotheses": [
@@ -91,11 +107,8 @@ class GenerationAgent:
                     confidence=float(e.get("confidence", 0.0)),
                 )
                 for e in item.get("evidence", [])
-                if str(e.get("source_url", "")).strip()
+                if str(e.get("claim", "")).strip()
             ]
-            # Keep generation quality reasonably high before review/tournament.
-            if len(evidence) < 2:
-                continue
 
             output.append(
                 Hypothesis(

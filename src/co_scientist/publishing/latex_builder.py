@@ -21,6 +21,8 @@ class LatexBuilder:
         verdicts: List[HypothesisVerdict],
         run_results: Optional[dict[str, Any]],
         out_dir: Path,
+        abstract_text: str = "",
+        constraints_text: str = "",
     ) -> Path:
         out_dir.mkdir(parents=True, exist_ok=True)
         env = Environment(autoescape=False, trim_blocks=True, lstrip_blocks=True)
@@ -34,10 +36,16 @@ class LatexBuilder:
         tex = template.render(
             title="Codex 5.3 Co-Scientist Report",
             goal=goal or "N/A",
+            abstract_text=abstract_text or f"This report presents an autonomous co-scientist pipeline run for the goal: {goal or 'N/A'}.",
+            constraints_text=constraints_text,
             related_work=(papers or [])[:20],
             hypotheses=top_h,
+            all_hypotheses=hypotheses or [],
             verdict_map=verdict_map,
             benchmark_rows=benchmark_rows,
+            num_papers=len(papers or []),
+            num_hypotheses=len(hypotheses or []),
+            num_verdicts=len(verdicts or []),
             author_one="Atharva Peshkar",
             author_two="Codex 5.3",
         )

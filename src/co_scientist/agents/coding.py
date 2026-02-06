@@ -3,36 +3,49 @@ from __future__ import annotations
 import re
 import textwrap
 from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 import yaml
 
 from co_scientist.llm.client import CodexClient
 from co_scientist.models import ExperimentPlan, Hypothesis
 
+ALLOWED_TASKS = ["cifar10", "cifar100", "svhn", "stl10", "fashion_mnist", "synthetic"]
+ALLOWED_BASELINES = ["candidate", "small_cnn", "resnet18_small", "mobilenetv2_tiny"]
+
+
+def _format_constraints(constraints: Dict[str, Any]) -> str:
+    if not constraints:
+        return "None"
+    if "text" in constraints and len(constraints) == 1:
+        return str(constraints["text"])
+    return "\n".join(f"- {k}: {v}" for k, v in constraints.items()) or "None"
+
 
 class CodingAgent:
     def __init__(self, llm: CodexClient) -> None:
         self.llm = llm
 
-    def build_experiment_plan(self, hypothesis: Hypothesis) -> ExperimentPlan:
+    def build_experiment_plan(self, hypothesis: Hypothesis, constraints: Optional[Dict[str, Any]] = None) -> ExperimentPlan:
         # Keep the plan compatible with the built-in benchmark runner contract:
         # `run_benchmarks.py` will run one command for every (task, baseline, seed) combination.
-        allowed_tasks = ["cifar10", "synthetic"]
-        allowed_baselines = ["candidate", "small_cnn"]
+        constraints_text = _format_constraints(constraints or {})
         data = self.llm.json(
             system="You design benchmark experiment plans.",
             prompt=(
                 f"Hypothesis:\n{hypothesis.title}\n{hypothesis.description}\n{hypothesis.proposal}\n\n"
+                f"Constraints:\n{constraints_text}\n\n"
                 "Return benchmark_tasks, baselines, seeds, metrics, command_matrix as JSON.\n"
                 "IMPORTANT:\n"
                 "- command_matrix must only run experiment.py (no other files).\n"
-                "- Choose benchmark_tasks ONLY from: " + ", ".join(allowed_tasks) + "\n"
-                "- Choose baselines ONLY from: " + ", ".join(allowed_baselines) + "\n"
-                "- Include at least one baseline (candidate) and at least one comparator baseline."
+                "- Choose benchmark_tasks ONLY from: " + ", ".join(ALLOWED_TASKS) + "\n"
+                "- Choose baselines ONLY from: " + ", ".join(ALLOWED_BASELINES) + "\n"
+                "- Include at least one baseline (candidate) and at least one comparator baseline.\n"
+                "- Respect all constraints above (e.g. parameter budget, dataset restrictions)."
             ),
             schema_hint={
-                "benchmark_tasks": allowed_tasks,
-                "baselines": allowed_baselines,
+                "benchmark_tasks": ALLOWED_TASKS,
+                "baselines": ALLOWED_BASELINES,
                 "seeds": [1, 2, 3],
                 "metrics": ["string"],
                 "command_matrix": ["python experiment.py"],
@@ -42,11 +55,11 @@ class CodingAgent:
         # For reliability, ignore any extra flags the LLM invents and always run the canonical command.
         commands = ["python experiment.py"]
         tasks = [str(x).strip().lower() for x in data.get("benchmark_tasks", []) if str(x).strip()]
-        tasks = [t for t in tasks if t in allowed_tasks]
+        tasks = [t for t in tasks if t in ALLOWED_TASKS]
         if not tasks:
-            tasks = ["synthetic"]
+            tasks = ["cifar10"]
         baselines = [str(x).strip().lower() for x in data.get("baselines", []) if str(x).strip()]
-        baselines = [b for b in baselines if b in allowed_baselines]
+        baselines = [b for b in baselines if b in ALLOWED_BASELINES]
         if "candidate" not in baselines:
             baselines.insert(0, "candidate")
         # Ensure at least one non-candidate baseline for comparison.
@@ -61,14 +74,16 @@ class CodingAgent:
             command_matrix=commands,
         )
 
-    def write_workspace(self, plan: ExperimentPlan, hypothesis: Hypothesis, run_dir: Path) -> Path:
+    def write_workspace(self, plan: ExperimentPlan, hypothesis: Hypothesis, run_dir: Path, constraints: Optional[Dict[str, Any]] = None) -> Path:
         work = run_dir / "workspace"
         work.mkdir(parents=True, exist_ok=True)
 
+        constraints_text = _format_constraints(constraints or {})
         prompt = (
             f"Hypothesis title: {hypothesis.title}\n"
             f"Hypothesis description: {hypothesis.description}\n"
             f"Proposal: {hypothesis.proposal}\n"
+            f"Constraints: {constraints_text}\n"
             f"Benchmark tasks: {plan.benchmark_tasks}\n"
             f"Baselines: {plan.baselines}\n"
             f"Metrics: {plan.metrics}\n\n"
@@ -78,10 +93,30 @@ class CodingAgent:
             "- Must run in a clean virtualenv with only packages from requirements.txt.\n"
             "- Use GPU if available.\n"
             "- Must accept a --seed integer arg (default 0) and use it to seed RNGs.\n"
-            "- Must accept --task and --baseline string args.\n"
+            "- Must accept --task string arg. Supported tasks: " + ", ".join(ALLOWED_TASKS) + ".\n"
+            "- Must accept --baseline string arg.\n"
+            "\n"
+            "CRITICAL: The script MUST implement ALL of these baselines: " + ", ".join(plan.baselines) + ".\n"
+            "The get_model() function MUST handle EVERY baseline from the list above. Do NOT raise ValueError for any of them.\n"
+            "Baseline definitions:\n"
+            "  - candidate: the novel architecture proposed in the hypothesis (implement the actual model from the proposal).\n"
+            "  - small_cnn: a simple 3-layer Conv2d+ReLU+MaxPool network ending in AdaptiveAvgPool2d+Linear.\n"
+            "  - resnet18_small: a ResNet-18 with reduced channel widths [16,32,64,128] (build from scratch with BasicBlock).\n"
+            "  - mobilenetv2_tiny: use torchvision.models.mobilenet_v2(num_classes=N, width_mult=0.25).\n"
+            "\n"
+            "- For each --task, download the corresponding torchvision dataset. Map task names:\n"
+            "  cifar10->CIFAR10, cifar100->CIFAR100, svhn->SVHN, stl10->STL10, fashion_mnist->FashionMNIST, synthetic->random tensors.\n"
+            "- Adjust num_classes per dataset (cifar10/svhn/stl10/fashion_mnist=10, cifar100=100, synthetic=10).\n"
             "- FORBIDDEN: simulated / fabricated metrics. Every reported metric must be computed from real model outputs.\n"
-            "- The final stdout line MUST be a single JSON object with numeric metrics.\n"
-            "- Keep runtime short (target < 2 minutes per run); if using CIFAR-10, use a small epoch count.\n"
+            "- CRITICAL OUTPUT FORMAT: The VERY LAST line printed to stdout MUST be a SINGLE JSON object containing ALL metrics.\n"
+            "  Use EXACTLY these keys: top1 (float, test accuracy 0-1), params (int, total parameters), macs (int, multiply-accumulate ops), latency_cpu (float, seconds).\n"
+            "  Example last line: print(json.dumps({'top1': 0.72, 'params': 150000, 'macs': 45000000, 'latency_cpu': 0.003}))\n"
+            "  Do NOT print intermediate JSON objects during training. Only print the final metrics JSON at the very end.\n"
+            "- Compute params as sum(p.numel() for p in model.parameters()).\n"
+            "- Compute latency_cpu: move model to CPU, run 10 forward passes with a (1,C,H,W) tensor, average the time.\n"
+            "- Keep runtime short (target < 2 minutes per run); use a small epoch count and data subset.\n"
+            "- Respect all constraints listed above.\n"
+            "- MUST include 'if __name__ == \"__main__\": main()' at the bottom of the script.\n"
         )
         experiment_code = self._generate_compliant_experiment(prompt, plan)
 
@@ -114,20 +149,51 @@ class CodingAgent:
             # Heuristic: require concrete CIFAR-10 usage if the plan claims it.
             if "cifar10" not in lowered or "torchvision" not in lowered:
                 issues.append("Plan includes task=cifar10, but script does not reference torchvision/CIFAR10.")
+        # Verify all plan baselines are handled (not rejected with raise ValueError).
+        for bl in (plan.baselines or []):
+            bl_lower = bl.strip().lower()
+            # Check that the baseline name appears in a conditional branch, not just in a raise.
+            if bl_lower not in lowered:
+                issues.append(f"Baseline '{bl}' from the experiment plan is not referenced in the script.")
+            # Detect patterns like: raise ValueError("Only 'small_cnn' ...") which reject other baselines.
+            reject_pattern = rf'raise\s+\w*error\s*\([^)]*{re.escape(bl_lower)}[^)]*not\s+supported'
+            if re.search(reject_pattern, lowered):
+                issues.append(f"Script appears to reject baseline '{bl}' with a raised error.")
+        # Also check for overly restrictive baseline handling (single baseline guard).
+        if re.search(r"if\s+baseline\s*!=\s*[\"']\w+[\"']\s*:\s*\n\s*raise", code):
+            issues.append(
+                "Script uses 'if baseline != ...: raise' which rejects other baselines. "
+                "Use if/elif branches for each baseline instead."
+            )
+        # Must output top1 accuracy metric.
+        if "top1" not in lowered and "'top1'" not in code and '"top1"' not in code:
+            issues.append(
+                "Script must output a 'top1' key in the final JSON metrics. "
+                "Use: print(json.dumps({'top1': test_acc, 'params': ..., 'macs': ..., 'latency_cpu': ...}))"
+            )
+        # Must have a __main__ guard so the script actually runs when invoked.
+        if '__name__' not in code or '__main__' not in code:
+            issues.append(
+                "Missing 'if __name__ == \"__main__\":' guard. "
+                "The script must call main() at the bottom with: if __name__ == \"__main__\": main()"
+            )
         return issues
 
     def _generate_compliant_experiment(self, prompt: str, plan: ExperimentPlan) -> str:
-        system = "You are a senior ML engineer. Return only valid Python code."
+        system = "You are a senior ML engineer. Return only valid Python code. No markdown fences."
         raw = self.llm.text(system=system, prompt=prompt)
         code = self._extract_python(raw)
         last_issues: list[str] = []
-        for attempt in range(3):
+        last_syntax_error: str = ""
+        for attempt in range(5):
             try:
                 compile(code, "experiment.py", "exec")
             except SyntaxError as exc:
+                last_syntax_error = str(exc)
                 fix_prompt = (
                     "The following experiment.py content has a SyntaxError. "
-                    "Return a corrected full script. Output ONLY valid Python code.\n\n"
+                    "Return a corrected full script. Output ONLY valid Python code. "
+                    "No markdown fences, no backticks, no explanation.\n\n"
                     f"SyntaxError: {exc}\n\n"
                     "Broken script:\n"
                     f"{code}\n"
@@ -151,7 +217,8 @@ class CodingAgent:
             raw = self.llm.text(system=system, prompt=fix_prompt)
             code = self._extract_python(raw)
 
-        raise RuntimeError(f"Failed to generate a compliant experiment.py after 3 attempts: {last_issues}")
+        reason = last_issues if last_issues else [f"SyntaxError: {last_syntax_error}"]
+        raise RuntimeError(f"Failed to generate a compliant experiment.py after 5 attempts: {reason}")
 
     @staticmethod
     def _benchmark_runner_script() -> str:
@@ -391,7 +458,7 @@ class CodingAgent:
         if not text:
             return ""
         # Prefer fenced code content if present.
-        m = re.search(r"```(?:python)?\\s*\\n([\\s\\S]*?)\\n```", text, flags=re.IGNORECASE)
+        m = re.search(r"```(?:python)?\s*\n([\s\S]*?)\n```", text, flags=re.IGNORECASE)
         if m:
             return m.group(1).strip()
         # Otherwise, drop leading non-code lines commonly emitted by LLMs.
@@ -400,7 +467,7 @@ class CodingAgent:
         start_idx = 0
         for i, ln in enumerate(lines):
             s = ln.lstrip()
-            if s.startswith(starters) or re.match(r"[A-Za-z_][A-Za-z0-9_]*\\s*=", s):
+            if s.startswith(starters) or re.match(r"[A-Za-z_][A-Za-z0-9_]*\s*=", s):
                 start_idx = i
                 break
         return "\n".join(lines[start_idx:]).strip()

@@ -12,10 +12,11 @@ from co_scientist.publishing.latex_builder import LatexBuilder
 
 
 class PaperWriterAgent:
-    def __init__(self, builder: LatexBuilder) -> None:
+    def __init__(self, builder: LatexBuilder, llm=None) -> None:
         self.builder = builder
+        self.llm = llm
 
-    def write(self, goal: str, papers: list[PaperRecord], hypotheses: list[Hypothesis], verdicts: list[HypothesisVerdict], run_dir: Path) -> Path:
+    def write(self, goal: str, papers: list[PaperRecord], hypotheses: list[Hypothesis], verdicts: list[HypothesisVerdict], run_dir: Path, constraints: dict | None = None) -> Path:
         paper_dir = run_dir / "paper"
         run_results = {}
         run_results_path = run_dir / "run_results.json"
@@ -27,7 +28,18 @@ class PaperWriterAgent:
             except Exception:
                 run_results = {}
 
-        tex_path = self.builder.build(goal, papers, hypotheses, verdicts, run_results, paper_dir)
+        abstract_text = self._generate_abstract(goal, hypotheses, verdicts)
+        constraints_text = ""
+        if constraints:
+            if "text" in constraints and len(constraints) == 1:
+                constraints_text = str(constraints["text"])
+            else:
+                constraints_text = "; ".join(f"{k}: {v}" for k, v in constraints.items())
+
+        tex_path = self.builder.build(
+            goal, papers, hypotheses, verdicts, run_results, paper_dir,
+            abstract_text=abstract_text, constraints_text=constraints_text,
+        )
         compile_report = self._compile_pdf(paper_dir, tex_path.name)
         compile_report_path = paper_dir / "compile_report.json"
         compile_report_path.write_text(json.dumps(compile_report, indent=2), encoding="utf-8")
@@ -96,6 +108,26 @@ class PaperWriterAgent:
             "verdict_count": len(verdicts),
             "verdict_breakdown": verdict_counts,
         }
+
+    def _generate_abstract(self, goal: str, hypotheses: list[Hypothesis], verdicts: list[HypothesisVerdict]) -> str:
+        if not self.llm:
+            return f"This report presents an autonomous co-scientist pipeline run for the goal: {goal or 'N/A'}."
+        hyp_text = "; ".join(h.title for h in hypotheses[:5]) if hypotheses else "none"
+        verdict_text = "; ".join(f"{v.verdict}({v.confidence:.2f})" for v in verdicts[:5]) if verdicts else "none"
+        try:
+            return self.llm.text(
+                system="You write concise scientific abstracts for CVPR-style papers. 150-250 words. No markdown.",
+                prompt=(
+                    f"Research goal: {goal}\n"
+                    f"Top hypotheses: {hyp_text}\n"
+                    f"Experiment verdicts: {verdict_text}\n\n"
+                    "Write a formal abstract summarizing the research goal, methodology (multi-agent co-scientist with "
+                    "Elo tournament ranking and automated benchmarking), key findings from the experiments, and conclusions. "
+                    "Do not use markdown or LaTeX commands."
+                ),
+            )
+        except Exception:
+            return f"This report presents an autonomous co-scientist pipeline run for the goal: {goal or 'N/A'}."
 
     @staticmethod
     def _export_bundle(paper_dir: Path, tex_path: Path, compile_report_path: Path, metrics_path: Path) -> None:

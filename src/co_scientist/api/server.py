@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 # Configure logging
@@ -43,8 +44,12 @@ runs: Dict[str, dict] = {}
 
 class ResearchRequest(BaseModel):
     """Request model for starting a research run."""
-    prompt: str
+    goal: Optional[str] = None
+    prompt: Optional[str] = None
     options: Optional[dict] = None
+
+    def get_prompt(self) -> str:
+        return self.goal or self.prompt or ""
 
 
 class RunStatus(BaseModel):
@@ -132,7 +137,7 @@ async def start_research(request: ResearchRequest, background_tasks: BackgroundT
     }
     
     # Start the research pipeline in background
-    background_tasks.add_task(run_research_pipeline, run_id, request.prompt, request.options or {})
+    background_tasks.add_task(run_research_pipeline, run_id, request.get_prompt(), request.options or {})
     
     return {"run_id": run_id, "status": "started"}
 
@@ -149,6 +154,25 @@ async def get_run_status(run_id: str):
 async def list_runs():
     """List all research runs."""
     return {"runs": list(runs.values())}
+
+
+# ---- PDF endpoint: serve the generated paper PDF ----
+OUTPUTS_ROOT = Path(__file__).resolve().parents[3] / "outputs"
+
+@app.get("/api/paper/{run_id}")
+async def get_paper(run_id: str):
+    """Serve the generated paper PDF for a given run."""
+    # Try the specific run directory first
+    pdf_path = OUTPUTS_ROOT / run_id / "paper" / "main.pdf"
+    if pdf_path.exists():
+        return FileResponse(str(pdf_path), media_type="application/pdf", filename="co_scientist_paper.pdf")
+    # Fallback: find the most recent run with a PDF
+    if OUTPUTS_ROOT.exists():
+        for d in sorted(OUTPUTS_ROOT.iterdir(), reverse=True):
+            candidate = d / "paper" / "main.pdf"
+            if candidate.exists():
+                return FileResponse(str(candidate), media_type="application/pdf", filename="co_scientist_paper.pdf")
+    raise HTTPException(status_code=404, detail="Paper PDF not found")
 
 
 @app.delete("/api/run/{run_id}")
@@ -225,136 +249,46 @@ async def run_research_pipeline(run_id: str, prompt: str, options: dict):
         })
     
     try:
-        # Import the pipeline here to avoid circular imports
-        from co_scientist.pipeline import Pipeline
-        from co_scientist.utils.config import load_config
-        
+        from co_scientist.config import get_settings
+        from co_scientist.orchestration import CoScientistPipeline
+
         runs[run_id]["status"] = "running"
         await log("Initializing Co-Scientist pipeline...", phase="initialization", progress=0.05)
-        
-        # Load configuration
-        config = load_config()
-        await log("Configuration loaded", progress=0.1)
-        
-        # Create pipeline with custom logging callback
-        async def pipeline_callback(message: str, phase: str = None, progress: float = None):
-            await log(message, phase, progress)
-        
-        # Initialize pipeline
-        await log("Starting literature review...", phase="literature", progress=0.15)
-        
-        # Create a custom pipeline run that integrates with our logging
-        pipeline = Pipeline(config)
-        
-        # Run the pipeline phases with logging
-        phases = [
-            ("literature", "Ingesting literature from sources...", 0.2),
-            ("gap_mining", "Mining research gaps...", 0.3),
-            ("hypothesis", "Generating hypotheses...", 0.4),
-            ("tournament", "Running Elo tournament...", 0.5),
-            ("evolution", "Evolving hypotheses...", 0.6),
-            ("coding", "Generating experiment code...", 0.7),
-            ("execution", "Running experiments on Lambda Labs...", 0.8),
-            ("analysis", "Analyzing results...", 0.9),
-            ("paper", "Generating CVPR paper...", 0.95)
-        ]
-        
-        for phase_name, message, progress in phases:
-            await log(message, phase=phase_name, progress=progress)
-            
-            # Run the actual pipeline phase
-            try:
-                await asyncio.to_thread(
-                    lambda p=phase_name: getattr(pipeline, f"run_{p}", lambda: None)()
-                )
-            except Exception as e:
-                await log(f"Warning: {phase_name} phase had issues: {str(e)}")
-        
-        # Complete
+
+        settings = get_settings()
+        pipeline = CoScientistPipeline(settings)
+        await log("Configuration loaded, starting pipeline...", phase="literature_ingestion", progress=0.1)
+
+        # Run the full pipeline in a background thread (it's synchronous)
+        result_run_id, final_state = await asyncio.to_thread(
+            pipeline.run,
+            goal=prompt,
+            constraints=options,
+            execute_remote=True,
+        )
+
         runs[run_id]["status"] = "completed"
         runs[run_id]["progress"] = 1.0
         await log("Research pipeline completed successfully!", phase="complete", progress=1.0)
-        
+
         await manager.broadcast(run_id, {
             "type": "complete",
             "status": "completed",
-            "message": "Pipeline finished successfully"
+            "runId": run_id,
+            "summary": f"Research completed! Generated {len(final_state.hypotheses)} hypotheses, {len(final_state.verdicts)} verdicts. Paper PDF is ready.",
+            "message": "Pipeline finished successfully",
         })
-        
-    except ImportError as e:
-        # Pipeline not available - run in demo mode
-        await log(f"Running in demo mode (pipeline not available: {e})", phase="demo", progress=0.1)
-        await run_demo_pipeline(run_id, prompt, log)
-        
+
     except Exception as e:
         logger.error(f"Pipeline error: {e}")
         runs[run_id]["status"] = "error"
         await log(f"Error: {str(e)}", phase="error")
         await manager.broadcast(run_id, {
             "type": "error",
-            "status": "error", 
+            "status": "error",
             "message": str(e)
         })
 
-
-async def run_demo_pipeline(run_id: str, prompt: str, log_fn):
-    """Demo pipeline for testing the frontend without the full pipeline."""
-    
-    demo_phases = [
-        ("initialization", "🔬 Initializing Co-Scientist research pipeline...", 0.05, 1),
-        ("initialization", f"📝 Research prompt: {prompt[:100]}...", 0.08, 1),
-        ("literature", "📚 Starting literature review...", 0.1, 2),
-        ("literature", "   → Fetching papers from arXiv (cs.CV, cs.LG)...", 0.12, 1),
-        ("literature", "   → Found 247 relevant papers", 0.15, 1),
-        ("literature", "   → Analyzing Semantic Scholar citations...", 0.18, 2),
-        ("literature", "   → Processing 1,234 citation relationships", 0.2, 1),
-        ("gap_mining", "🔍 Mining research gaps...", 0.25, 2),
-        ("gap_mining", "   → Identified 12 potential research gaps", 0.3, 1),
-        ("gap_mining", "   → Ranking gaps by novelty and feasibility...", 0.32, 1),
-        ("hypothesis", "💡 Generating hypotheses...", 0.35, 2),
-        ("hypothesis", "   → Creating 8 candidate hypotheses", 0.4, 1),
-        ("hypothesis", "   → Validating against existing literature...", 0.42, 1),
-        ("tournament", "🏆 Running Elo tournament...", 0.45, 2),
-        ("tournament", "   → Round 1/4: Comparing hypothesis pairs...", 0.5, 1),
-        ("tournament", "   → Round 2/4: Refinement matches...", 0.52, 1),
-        ("tournament", "   → Round 3/4: Semi-finals...", 0.55, 1),
-        ("tournament", "   → Round 4/4: Finals - selecting top hypothesis", 0.58, 1),
-        ("evolution", "🧬 Evolving top hypotheses...", 0.6, 2),
-        ("evolution", "   → Mutation round 1: Exploring variations...", 0.62, 1),
-        ("evolution", "   → Mutation round 2: Refining approach...", 0.65, 1),
-        ("coding", "💻 Generating experiment code...", 0.7, 2),
-        ("coding", "   → Creating PyTorch experiment framework...", 0.72, 1),
-        ("coding", "   → Generating model architecture code...", 0.75, 1),
-        ("coding", "   → Writing training loop and evaluation...", 0.78, 1),
-        ("execution", "🚀 Running experiments on Lambda Labs...", 0.8, 2),
-        ("execution", "   → Provisioning GH200 GPU instance...", 0.82, 2),
-        ("execution", "   → Uploading code via SFTP...", 0.85, 1),
-        ("execution", "   → Training model (epoch 1/10)...", 0.87, 2),
-        ("execution", "   → Training complete - accuracy: 94.2%", 0.9, 1),
-        ("analysis", "📊 Analyzing results...", 0.92, 2),
-        ("analysis", "   → Computing statistical significance...", 0.94, 1),
-        ("analysis", "   → Generating visualizations...", 0.95, 1),
-        ("paper", "📄 Generating CVPR paper...", 0.96, 2),
-        ("paper", "   → Writing abstract and introduction...", 0.97, 1),
-        ("paper", "   → Formatting figures and tables...", 0.98, 1),
-        ("paper", "   → Compiling LaTeX document...", 0.99, 1),
-        ("complete", "✅ Research pipeline completed successfully!", 1.0, 0)
-    ]
-    
-    for phase, message, progress, delay in demo_phases:
-        if run_id in runs and runs[run_id]["status"] == "cancelled":
-            await log_fn("Pipeline cancelled", phase="cancelled")
-            return
-        
-        await log_fn(message, phase=phase, progress=progress)
-        await asyncio.sleep(delay)
-    
-    runs[run_id]["status"] = "completed"
-    await manager.broadcast(run_id, {
-        "type": "complete",
-        "status": "completed",
-        "message": "Pipeline finished successfully (demo mode)"
-    })
 
 
 def start_server(host: str = "0.0.0.0", port: int = 8000):

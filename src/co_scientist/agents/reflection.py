@@ -1,16 +1,25 @@
 from __future__ import annotations
 
-from typing import List
+from typing import Any, Dict, List, Optional
 
 from co_scientist.llm.client import CodexClient
 from co_scientist.models import Hypothesis, PaperRecord, ReviewBundle, ReviewPass
+
+
+def _format_constraints(constraints: Dict[str, Any]) -> str:
+    if not constraints:
+        return "None"
+    if "text" in constraints and len(constraints) == 1:
+        return str(constraints["text"])
+    return "\n".join(f"- {k}: {v}" for k, v in constraints.items()) or "None"
 
 
 class ReflectionAgent:
     def __init__(self, llm: CodexClient) -> None:
         self.llm = llm
 
-    def run(self, hypothesis: Hypothesis, papers: List[PaperRecord]) -> ReviewBundle:
+    def run(self, hypothesis: Hypothesis, papers: List[PaperRecord], constraints: Optional[Dict[str, Any]] = None) -> ReviewBundle:
+        constraints_text = _format_constraints(constraints or {})
         paper_text = "\n".join(
             f"- {p.title} ({p.venue or 'n/a'}, {p.published_date or 'n/a'}): {p.abstract[:300]}"
             for p in papers[:40]
@@ -25,9 +34,10 @@ class ReflectionAgent:
                 f"Description: {hypothesis.description}\n"
                 f"Rationale: {hypothesis.rationale}\n"
                 f"Proposal: {hypothesis.proposal}\n\n"
+                f"Constraints:\n{constraints_text}\n\n"
                 "Paper context:\n"
                 f"{paper_text}\n\n"
-                "Return six structured reviews."
+                "Return six structured reviews. Flag any constraint violations."
             ),
             schema_hint={
                 "initial_review": {

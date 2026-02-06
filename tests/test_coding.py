@@ -22,13 +22,16 @@ class DummyLLM:
         return (
             "import argparse\n"
             "import json\n"
-            "p = argparse.ArgumentParser()\n"
-            "p.add_argument('--seed', type=int, default=0)\n"
-            "p.add_argument('--task', type=str, default='synthetic')\n"
-            "p.add_argument('--baseline', type=str, default='candidate')\n"
-            "args = p.parse_args()\n"
-            "print('running')\n"
-            "print(json.dumps({'accuracy': 0.4 + 0.1 * args.seed}))\n"
+            "def main():\n"
+            "    p = argparse.ArgumentParser()\n"
+            "    p.add_argument('--seed', type=int, default=0)\n"
+            "    p.add_argument('--task', type=str, default='synthetic')\n"
+            "    p.add_argument('--baseline', type=str, default='base')\n"
+            "    args = p.parse_args()\n"
+            "    top1 = 0.4 + 0.1 * args.seed\n"
+            "    print(json.dumps({'top1': top1, 'accuracy': top1, 'params': 1000, 'macs': 5000, 'latency_cpu': 0.01}))\n"
+            "if __name__ == '__main__':\n"
+            "    main()\n"
         )
 
 

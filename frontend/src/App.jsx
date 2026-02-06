@@ -47,18 +47,24 @@ function App() {
       setCurrentPhase(data.phase)
       addLog('phase', `Phase: ${data.phase}`, data.details)
     } else if (data.type === 'log') {
+      if (data.phase) setCurrentPhase(data.phase)
       addLog(data.level || 'info', data.message, data.details)
     } else if (data.type === 'complete') {
       setIsRunning(false)
       setCurrentPhase('complete')
       addLog('success', 'Research pipeline completed!', data.summary)
       // Add assistant response with summary
+      const rid = data.runId
       setMessages(prev => [...prev, {
         role: 'assistant',
         content: data.summary || 'Research completed successfully.',
         timestamp: new Date(),
-        runId: data.runId,
+        runId: rid,
       }])
+      // Auto-open PDF in new tab
+      if (rid) {
+        setTimeout(() => window.open(`/api/paper/${rid}`, '_blank'), 500)
+      }
     } else if (data.type === 'error') {
       setIsRunning(false)
       addLog('error', data.message)
