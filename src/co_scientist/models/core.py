@@ -66,6 +66,10 @@ class Hypothesis(BaseModel):
     testability_score: float = 0.0
     feasibility_score: float = 0.0
     elo_score: float = 1200.0
+    # TrueSkill rating (preferred over Elo)
+    trueskill_mu: float = 25.0
+    trueskill_sigma: float = 8.333
+    matches_played: int = 0
     status: HypothesisStatus = HypothesisStatus.PENDING
 
 
@@ -93,11 +97,17 @@ class TournamentMatch(BaseModel):
     hypothesis_b: str
     debate_depth: str
     rationale: str
-    winner: str
+    winner: str  # hypothesis ID or "DRAW"
+    is_draw: bool = False
     judge_confidence: float = 0.0
     vote_breakdown: Dict[str, float] = Field(default_factory=dict)
-    elo_delta_a: float
-    elo_delta_b: float
+    elo_delta_a: float = 0.0
+    elo_delta_b: float = 0.0
+    # TrueSkill deltas
+    mu_delta_a: float = 0.0
+    mu_delta_b: float = 0.0
+    sigma_a_after: float = 0.0
+    sigma_b_after: float = 0.0
 
 
 class GapItem(BaseModel):

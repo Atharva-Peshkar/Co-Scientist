@@ -19,4 +19,5 @@ duckduckgo-search>=7.0.0
 pdfplumber>=0.11.0
 semanticscholar>=0.8.0
 feedparser>=6.0.0
+trueskill>=0.4.5
 pytest>=8.2.0
