@@ -4,21 +4,21 @@ import json
 import re
 from typing import Any, Dict, Optional
 
-from openai import OpenAI
-from openai import BadRequestError
+from anthropic import Anthropic
+from anthropic import BadRequestError
 
 
-class CodexClient:
+class ClaudeClient:
     def __init__(
         self,
         model: str,
         api_key: Optional[str],
         timeout_sec: float = 120.0,
-        max_output_tokens: int = 1800,
+        max_output_tokens: int = 4096,
         temperature: float = 0.2,
     ) -> None:
         self.model = (model or "").strip()
-        self.client = OpenAI(api_key=api_key, timeout=timeout_sec, max_retries=2) if api_key else OpenAI()
+        self.client = Anthropic(api_key=api_key, timeout=timeout_sec, max_retries=2) if api_key else Anthropic()
         self.max_output_tokens = max_output_tokens
         self.temperature = temperature
 
@@ -30,54 +30,53 @@ class CodexClient:
         force_json: bool = False,
         max_output_tokens_override: Optional[int] = None,
     ) -> str:
+        max_tokens = (
+            max_output_tokens_override
+            if max_output_tokens_override is not None
+            else self.max_output_tokens
+        )
+        temp = temperature_override if temperature_override is not None else self.temperature
+
+        messages = [{"role": "user", "content": prompt}]
+
+        if force_json:
+            # Append instruction to return JSON in the system prompt
+            system = system + "\n\nYou must respond with valid JSON only. No markdown formatting."
+
         payload: Dict[str, Any] = {
             "model": self.model,
-            "input": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
-            "max_output_tokens": max_output_tokens_override
-            if max_output_tokens_override is not None
-            else self.max_output_tokens,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": messages,
         }
-        if self.model.startswith("gpt-5"):
-            # Reduce the chance that the model spends the whole budget on reasoning and returns no final text.
-            payload["reasoning"] = {"effort": "low"}
-        if force_json:
-            payload["text"] = {"format": {"type": "json_object"}}
-        temp = temperature_override if temperature_override is not None else self.temperature
-        # GPT-5 family models may reject temperature; only send when supported.
-        if temp is not None and not self.model.startswith("gpt-5"):
+        if temp is not None:
             payload["temperature"] = temp
 
+        # Claude Opus/Sonnet support extended thinking; use it for complex reasoning
+        if self.model.startswith("claude-opus"):
+            payload["temperature"] = 1  # required for extended thinking
+            payload["thinking"] = {"type": "enabled", "budget_tokens": 2048}
+
         try:
-            response = self.client.responses.create(**payload)
+            response = self.client.messages.create(**payload)
         except BadRequestError as exc:
             msg = str(exc)
-            # Some models don't accept temperature or max_output_tokens; retry without unsupported params.
-            if "Unsupported parameter: 'temperature'" in msg and "temperature" in payload:
+            # Some parameters may not be supported for certain models; retry without them.
+            if "temperature" in msg and "temperature" in payload:
                 payload.pop("temperature", None)
-                response = self.client.responses.create(**payload)
-            elif "Unsupported parameter: 'max_output_tokens'" in msg and "max_output_tokens" in payload:
-                payload.pop("max_output_tokens", None)
-                response = self.client.responses.create(**payload)
-            elif "Unsupported parameter: 'reasoning'" in msg and "reasoning" in payload:
-                payload.pop("reasoning", None)
-                response = self.client.responses.create(**payload)
+                response = self.client.messages.create(**payload)
+            elif "thinking" in msg and "thinking" in payload:
+                payload.pop("thinking", None)
+                response = self.client.messages.create(**payload)
             else:
                 raise
-        text = (response.output_text or "").strip()
-        if text:
-            return text
-        # Fallback: sometimes output_text is empty but message content exists.
+
+        # Extract text from response content blocks
         parts: list[str] = []
-        for item in getattr(response, "output", []) or []:
-            if getattr(item, "type", None) != "message":
-                continue
-            for c in getattr(item, "content", []) or []:
-                if getattr(c, "type", None) in {"output_text", "text"}:
-                    parts.append(getattr(c, "text", "") or "")
-        return "\n".join([p for p in parts if p]).strip()
+        for block in response.content:
+            if getattr(block, "type", None) == "text":
+                parts.append(block.text)
+        return "\n".join(parts).strip()
 
     def json(self, prompt: str, system: str, schema_hint: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         schema_text = json.dumps(schema_hint or {}, indent=2)
@@ -90,7 +89,7 @@ class CodexClient:
         temp = min(self.temperature, 0.1) if self.temperature is not None else None
         last_err: Optional[Exception] = None
         for attempt in range(2):
-            budget = self.max_output_tokens if attempt == 0 else max(self.max_output_tokens * 2, 3000)
+            budget = self.max_output_tokens if attempt == 0 else max(self.max_output_tokens * 2, 6000)
             raw = self.text(
                 prompt=full_prompt,
                 system=system,
@@ -148,7 +147,7 @@ class CodexClient:
         try:
             return json.loads(raw)
         except json.JSONDecodeError:
-            extracted = CodexClient._extract_json_substring(raw)
+            extracted = ClaudeClient._extract_json_substring(raw)
             if extracted is None:
                 raise
             return json.loads(extracted)
@@ -165,10 +164,10 @@ class CodexClient:
         if 0 <= arr_start < arr_end:
             return text[arr_start : arr_end + 1]
         # As a last resort, find the first {...} or [...] using a coarse regex.
-        m = re.search(r"({[\\s\\S]*})", text)
+        m = re.search(r"({[\s\S]*})", text)
         if m:
             return m.group(1)
-        m = re.search(r"(\\[[\\s\\S]*\\])", text)
+        m = re.search(r"(\[[\s\S]*\])", text)
         if m:
             return m.group(1)
         return None

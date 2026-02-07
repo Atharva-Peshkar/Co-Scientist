@@ -3,12 +3,12 @@ from __future__ import annotations
 import math
 from typing import List
 
-from co_scientist.llm.client import CodexClient
+from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import ExperimentRun, Hypothesis, HypothesisVerdict
 
 
 class VerdictEngine:
-    def __init__(self, llm: CodexClient) -> None:
+    def __init__(self, llm: ClaudeClient) -> None:
         self.llm = llm
 
     def evaluate(self, hypotheses: List[Hypothesis], runs: List[ExperimentRun]) -> List[HypothesisVerdict]:

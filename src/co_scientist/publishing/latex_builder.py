@@ -47,7 +47,7 @@ class LatexBuilder:
             num_hypotheses=len(hypotheses or []),
             num_verdicts=len(verdicts or []),
             author_one="Atharva Peshkar",
-            author_two="Codex 5.3",
+            author_two="Claude (Anthropic)",
         )
         path = out_dir / "main.tex"
         path.write_text(tex, encoding="utf-8")

@@ -1,3 +1,3 @@
-from .client import CodexClient
+from .client import ClaudeClient
 
-__all__ = ["CodexClient"]
+__all__ = ["ClaudeClient"]

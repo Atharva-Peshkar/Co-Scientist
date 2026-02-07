@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from co_scientist.llm.client import CodexClient
+from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import ExperimentPlan, Hypothesis
 
 ALLOWED_TASKS = ["cifar10", "cifar100", "svhn", "stl10", "fashion_mnist", "synthetic"]
@@ -23,7 +23,7 @@ def _format_constraints(constraints: Dict[str, Any]) -> str:
 
 
 class CodingAgent:
-    def __init__(self, llm: CodexClient) -> None:
+    def __init__(self, llm: ClaudeClient) -> None:
         self.llm = llm
 
     def build_experiment_plan(self, hypothesis: Hypothesis, constraints: Optional[Dict[str, Any]] = None) -> ExperimentPlan:

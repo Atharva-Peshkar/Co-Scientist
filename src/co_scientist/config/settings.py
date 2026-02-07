@@ -13,11 +13,11 @@ class Settings(BaseSettings):
     # The CLI entrypoint uses get_settings(), which loads .env via python-dotenv.
     model_config = SettingsConfigDict(extra="ignore")
 
-    co_sci_model: str = Field(default="codex-mini-latest", alias="CO_SCI_MODEL")
-    openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
-    openai_timeout_sec: float = Field(default=120.0, alias="OPENAI_TIMEOUT_SEC")
-    openai_max_output_tokens: int = Field(default=1800, alias="OPENAI_MAX_OUTPUT_TOKENS")
-    openai_temperature: float = Field(default=0.2, alias="OPENAI_TEMPERATURE")
+    co_sci_model: str = Field(default="claude-sonnet-4-5-20250929", alias="CO_SCI_MODEL")
+    anthropic_api_key: Optional[str] = Field(default=None, alias="ANTHROPIC_API_KEY")
+    anthropic_timeout_sec: float = Field(default=120.0, alias="ANTHROPIC_TIMEOUT_SEC")
+    anthropic_max_output_tokens: int = Field(default=4096, alias="ANTHROPIC_MAX_OUTPUT_TOKENS")
+    anthropic_temperature: float = Field(default=0.2, alias="ANTHROPIC_TEMPERATURE")
 
     max_iterations: int = Field(default=3, alias="MAX_ITERATIONS")
     top_k_hypotheses: int = Field(default=5, alias="TOP_K_HYPOTHESES")

@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 
-from co_scientist.llm.client import CodexClient
+from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import EvidenceItem, GapItem, Hypothesis, PaperRecord
 
 
@@ -20,7 +20,7 @@ def _format_constraints(constraints: Dict[str, Any]) -> str:
 
 
 class GenerationAgent:
-    def __init__(self, llm: CodexClient) -> None:
+    def __init__(self, llm: ClaudeClient) -> None:
         self.llm = llm
 
     def run(

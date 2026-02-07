@@ -22,9 +22,9 @@ def run_pipeline(
     configure_logging()
     settings = get_settings()
 
-    if "codex" not in (settings.co_sci_model or "").lower():
+    if "claude" not in (settings.co_sci_model or "").lower():
         raise typer.BadParameter(
-            "CO_SCI_MODEL must be a Codex-family model (example: gpt-5.2-codex)"
+            "CO_SCI_MODEL must be a Claude-family model (example: claude-sonnet-4-5-20250929)"
         )
 
     parsed_constraints = _parse_constraints(constraints)

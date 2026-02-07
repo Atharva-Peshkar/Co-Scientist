@@ -25,7 +25,7 @@ from co_scientist.agents import (
 )
 from co_scientist.analysis import VerdictEngine
 from co_scientist.config import Settings
-from co_scientist.llm import CodexClient
+from co_scientist.llm import ClaudeClient
 from co_scientist.models import (
     ExperimentPlan,
     ExperimentRun,
@@ -86,12 +86,12 @@ class PipelineNodes:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.llm = CodexClient(
+        self.llm = ClaudeClient(
             model=settings.co_sci_model,
-            api_key=settings.openai_api_key,
-            timeout_sec=settings.openai_timeout_sec,
-            max_output_tokens=settings.openai_max_output_tokens,
-            temperature=settings.openai_temperature,
+            api_key=settings.anthropic_api_key,
+            timeout_sec=settings.anthropic_timeout_sec,
+            max_output_tokens=settings.anthropic_max_output_tokens,
+            temperature=settings.anthropic_temperature,
         )
         self.ingestion = ResearchIngestionService()
         self.gap_mining = GapMiningService(self.llm)

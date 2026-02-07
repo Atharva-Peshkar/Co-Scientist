@@ -6,12 +6,12 @@ from collections import Counter
 from typing import List, Tuple
 
 from co_scientist.agents.proximity import ProximityResult
-from co_scientist.llm.client import CodexClient
+from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import Hypothesis, TournamentMatch
 
 
 class RankingAgent:
-    def __init__(self, llm: CodexClient, k_factor: int = 32) -> None:
+    def __init__(self, llm: ClaudeClient, k_factor: int = 32) -> None:
         self.llm = llm
         self.k_factor = k_factor
 

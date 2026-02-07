@@ -19,8 +19,8 @@ cp .env.example .env
 ```
 
 Fill `.env` values for:
-- `OPENAI_API_KEY`
-- `CO_SCI_MODEL` (use a Codex model id, default is fine)
+- `ANTHROPIC_API_KEY`
+- `CO_SCI_MODEL` (use a Claude model id, default is fine)
 - Lambda execution (attach-only):
   - `LAMBDA_INSTANCE_CONTEXT_PATH` (markdown file containing `**Instance ID:**` and `**Public IP:**`)
   - `LAMBDA_SSH_KEY_PATH`

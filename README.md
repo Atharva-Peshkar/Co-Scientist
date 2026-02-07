@@ -1,6 +1,6 @@
 # Co-Scientist
 
-Autonomous AI co-scientist pipeline powered by Codex 5.3.
+Autonomous AI co-scientist pipeline powered by Claude (Anthropic).
 
 ## Current State
 
@@ -64,7 +64,7 @@ co-scientist run \
 See `.env.example` for required values.
 
 Notes:
-- Use a real Codex model id for `CO_SCI_MODEL` (default: `codex-mini-latest`).
+- Use a Claude model id for `CO_SCI_MODEL` (default: `claude-sonnet-4-5-20250929`).
 - `PAPER_TEMPLATE_PATH` is set to `templates/paper/main.tex.j2` (single-column article).
 - Remote execution: attach to an existing Lambda instance only.
   - Set `LAMBDA_INSTANCE_CONTEXT_PATH` (a markdown file containing `**Instance ID:**` and `**Public IP:**`), and `LAMBDA_SSH_KEY_PATH`.

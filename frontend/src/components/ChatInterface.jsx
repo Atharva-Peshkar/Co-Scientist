@@ -53,7 +53,7 @@ function ChatInterface({ messages, onSubmit, onStop, isRunning }) {
             {/* Branding */}
             <div className="text-center mb-8">
               <h1 className="text-5xl md:text-6xl font-bold text-white mb-3 tracking-tight drop-shadow-[0_2px_10px_rgba(255,255,255,0.3)]">
-                Dr. Codex
+                Dr. Claude
               </h1>
               <p className="text-xl text-white font-medium drop-shadow-[0_1px_8px_rgba(255,255,255,0.2)]">
                 Your AI Co-Scientist

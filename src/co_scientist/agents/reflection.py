@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from co_scientist.llm.client import CodexClient
+from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import Hypothesis, PaperRecord, ReviewBundle, ReviewPass
 
 
@@ -15,7 +15,7 @@ def _format_constraints(constraints: Dict[str, Any]) -> str:
 
 
 class ReflectionAgent:
-    def __init__(self, llm: CodexClient) -> None:
+    def __init__(self, llm: ClaudeClient) -> None:
         self.llm = llm
 
     def run(self, hypothesis: Hypothesis, papers: List[PaperRecord], constraints: Optional[Dict[str, Any]] = None) -> ReviewBundle:

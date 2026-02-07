@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from co_scientist.llm.client import CodexClient
+from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import Hypothesis, MetaReview, ReviewBundle, TournamentMatch
 
 
@@ -15,7 +15,7 @@ def _format_constraints(constraints: Dict[str, Any]) -> str:
 
 
 class MetaReviewAgent:
-    def __init__(self, llm: CodexClient) -> None:
+    def __init__(self, llm: ClaudeClient) -> None:
         self.llm = llm
 
     def run(self, hypotheses: List[Hypothesis], reviews: List[ReviewBundle], matches: List[TournamentMatch], constraints: Optional[Dict[str, Any]] = None) -> MetaReview:

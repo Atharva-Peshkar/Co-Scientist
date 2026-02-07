@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import List
 
-from co_scientist.llm.client import CodexClient
+from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import GapItem, PaperRecord
 
 
 class GapMiningService:
-    def __init__(self, llm: CodexClient) -> None:
+    def __init__(self, llm: ClaudeClient) -> None:
         self.llm = llm
 
     def identify_gaps(self, goal: str, papers: List[PaperRecord], limit: int = 8) -> List[GapItem]:

@@ -7,7 +7,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        // OpenAI-style dark theme colors
+        // Anthropic-style dark theme colors
         'oai-bg': '#0d0d0d',
         'oai-sidebar': '#171717',
         'oai-card': '#1e1e1e',
@@ -15,8 +15,8 @@ export default {
         'oai-hover': '#2a2a2a',
         'oai-text': '#ececec',
         'oai-text-secondary': '#8e8e8e',
-        'oai-accent': '#10a37f',
-        'oai-accent-hover': '#1a7f64',
+        'oai-accent': '#d97706',
+        'oai-accent-hover': '#b45309',
         'oai-purple': '#ab68ff',
         'oai-pink': '#ff7eb3',
         'oai-orange': '#ff9d5c',
