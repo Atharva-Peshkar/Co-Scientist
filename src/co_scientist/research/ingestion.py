@@ -15,47 +15,24 @@ logger = logging.getLogger(__name__)
 
 class ResearchIngestionService:
     _STOPWORDS = {
-        "a",
-        "an",
-        "and",
-        "are",
-        "as",
-        "at",
-        "be",
-        "by",
-        "can",
-        "do",
-        "does",
-        "experiment",
-        "final",
-        "find",
-        "for",
-        "from",
-        "if",
-        "in",
-        "into",
-        "is",
-        "it",
-        "json",
-        "line",
-        "must",
-        "of",
-        "on",
-        "or",
-        "output",
-        "prints",
-        "reports",
-        "seed",
-        "stdout",
-        "strict",
-        "that",
-        "the",
-        "to",
-        "under",
-        "use",
-        "uses",
-        "using",
-        "with",
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "do",
+        "does", "for", "from", "if", "in", "into", "is", "it", "must",
+        "of", "on", "or", "that", "the", "to", "under", "use", "uses",
+        "using", "with", "how", "what", "which", "who", "why", "when",
+        "about", "also", "been", "being", "but", "could", "did", "each",
+        "few", "had", "has", "have", "her", "here", "him", "his", "its",
+        "may", "more", "most", "new", "not", "now", "only", "our", "out",
+        "own", "should", "some", "such", "than", "their", "them", "then",
+        "there", "these", "they", "this", "those", "through", "very",
+        "was", "were", "will", "would", "your",
+        # Task-specific noise (leftover from old experiment prompts)
+        "experiment", "final", "find", "json", "line", "output", "prints",
+        "reports", "seed", "stdout", "strict",
+        # Research noise words
+        "approach", "based", "better", "develop", "developing", "enable",
+        "enhance", "enhancing", "explore", "exploring", "improve",
+        "improving", "investigate", "investigating", "method", "methods",
+        "novel", "propose", "proposed", "study", "toward", "towards",
     }
 
     def __init__(self, timeout_sec: int = 20) -> None:
@@ -68,11 +45,17 @@ class ResearchIngestionService:
         papers.extend(self._from_openreview(query, limit_per_source))
         papers.extend(self._from_pmlr(query, limit_per_source))
         papers.extend(self._from_cvf(query, limit_per_source))
+        papers.extend(self._from_openalex(query, limit_per_source))
         return self._dedupe(papers)
 
     def _from_arxiv(self, query: str, limit: int) -> List[PaperRecord]:
-        terms = self._keywords(query, max_terms=4)
-        if terms:
+        terms = self._keywords(query, max_terms=6)
+        if len(terms) >= 3:
+            # Use 2 core terms with AND, rest with OR for broader matching
+            core = "+AND+".join([f"all:{t}" for t in terms[:2]])
+            extra = "+OR+".join([f"all:{t}" for t in terms[2:]])
+            search_query = f"({core})+AND+({extra})"
+        elif terms:
             search_query = "+AND+".join([f"all:{t}" for t in terms])
         else:
             search_query = "all:" + requests.utils.quote(query)
@@ -114,19 +97,17 @@ class ResearchIngestionService:
         return items
 
     def _from_openreview(self, query: str, limit: int) -> List[PaperRecord]:
-        # NOTE: The OpenReview /notes endpoint does NOT support free-form search.
-        # Use the dedicated search endpoint instead.
-        url = "https://api.openreview.net/notes/search"
-        terms = self._keywords(query, max_terms=3)
-        term = " ".join(terms) if terms else query
-        params = {"term": term, "limit": limit, "offset": 0}
+        # Use the OpenReview v2 API which supports proper full-text search.
+        url = "https://api2.openreview.net/notes/search"
+        terms = self._keywords(query, max_terms=5)
+        search_query = " ".join(terms) if terms else query
+        params = {"query": search_query, "limit": limit}
         try:
             payload = None
             headers = {"User-Agent": "co-scientist/0.1 (+https://github.com/Atharva-Peshkar/Co-Scientist)"}
             for attempt in range(4):
                 r = requests.get(url, params=params, headers=headers, timeout=self.timeout_sec)
                 if r.status_code == 429 and attempt < 3:
-                    # Rate-limited. Back off and retry.
                     time.sleep(2**attempt)
                     continue
                 r.raise_for_status()
@@ -137,22 +118,27 @@ class ResearchIngestionService:
             return []
 
         notes = payload.get("notes", []) if isinstance(payload, dict) else []
-        by_forum = {}
+        by_forum: dict = {}
         for note in notes:
             if not isinstance(note, dict):
                 continue
             forum = str(note.get("forum") or note.get("id") or "").strip()
-            if not forum:
+            if not forum or forum in by_forum:
                 continue
-            fc = note.get("forumContent", {}) if isinstance(note.get("forumContent"), dict) else {}
-            title = str(fc.get("title") or "").strip()
-            abstract = str(fc.get("abstract") or "").strip()
-            authors = fc.get("authors") if isinstance(fc.get("authors"), list) else []
-            authors = [str(a) for a in authors if str(a).strip()]
-            venue = str(fc.get("venue") or "OpenReview").strip()
-            venueid = str(fc.get("venueid") or "").strip()
-            if venueid and venueid != venue:
-                venue = venueid
+            content = note.get("content", {})
+            if not isinstance(content, dict):
+                continue
+            # v2 API wraps values in {"value": ...}
+            title_raw = content.get("title", "")
+            title = str(title_raw.get("value") if isinstance(title_raw, dict) else title_raw or "").strip()
+            abstract_raw = content.get("abstract", "")
+            abstract = str(abstract_raw.get("value") if isinstance(abstract_raw, dict) else abstract_raw or "").strip()
+            authors_raw = content.get("authors", [])
+            if isinstance(authors_raw, dict):
+                authors_raw = authors_raw.get("value", [])
+            authors = [str(a) for a in (authors_raw if isinstance(authors_raw, list) else []) if str(a).strip()]
+            venue_raw = content.get("venue", "OpenReview")
+            venue = str(venue_raw.get("value") if isinstance(venue_raw, dict) else venue_raw or "OpenReview").strip()
             if not title:
                 continue
             by_forum[forum] = PaperRecord(
@@ -225,71 +211,109 @@ class ResearchIngestionService:
         return items
 
     def _from_pmlr(self, query: str, limit: int) -> List[PaperRecord]:
-        url = "https://proceedings.mlr.press/"
-        try:
-            r = requests.get(url, timeout=self.timeout_sec)
-            r.raise_for_status()
-            html = r.text
-        except Exception as exc:
-            logger.warning("PMLR ingestion failed: %s", exc)
+        # Search recent PMLR volumes (ICML, AISTATS, etc.) for matching papers.
+        # The homepage only lists volume names; individual papers are on volume pages.
+        # We search the 3 most recent large volumes.
+        _RECENT_VOLUMES = ["v235", "v238", "v234"]  # ICML 2024, AISTATS 2024, ICML 2023
+        terms = set(self._keywords(query, max_terms=6))
+        if not terms:
             return []
 
-        titles = re.findall(r"<a href=\"(v\d+/.+?\.html)\">([^<]+)</a>", html)
         items: List[PaperRecord] = []
-        lowered_query = query.lower()
-        for href, title in titles:
-            if lowered_query not in title.lower():
-                continue
-            items.append(
-                PaperRecord(
-                    id=href,
-                    title=title.strip(),
-                    abstract="",
-                    authors=[],
-                    venue="PMLR",
-                    published_date=None,
-                    url=f"https://proceedings.mlr.press/{href}",
-                    source=PaperSource.PMLR,
-                )
-            )
+        for vol in _RECENT_VOLUMES:
             if len(items) >= limit:
                 break
+            url = f"https://proceedings.mlr.press/{vol}/"
+            try:
+                r = requests.get(url, timeout=self.timeout_sec)
+                r.raise_for_status()
+            except Exception as exc:
+                logger.warning("PMLR volume %s fetch failed: %s", vol, exc)
+                continue
+            # Papers are in: <p class="title">Paper Title Here</p>
+            paper_titles = re.findall(r'<p class="title">\s*([^<]+?)\s*</p>', r.text)
+            for title in paper_titles:
+                title = title.strip()
+                if not title:
+                    continue
+                title_lower = title.lower()
+                # Match if at least 2 keywords appear in the title
+                matches = sum(1 for t in terms if t in title_lower)
+                if matches >= 2:
+                    items.append(
+                        PaperRecord(
+                            id=f"pmlr-{vol}-{title[:40]}",
+                            title=title,
+                            abstract="",
+                            authors=[],
+                            venue=f"PMLR {vol}",
+                            published_date=None,
+                            url=f"https://proceedings.mlr.press/{vol}/",
+                            source=PaperSource.PMLR,
+                        )
+                    )
+                    if len(items) >= limit:
+                        break
         return items
 
     def _from_cvf(self, query: str, limit: int) -> List[PaperRecord]:
-        url = "https://openaccess.thecvf.com/menu"
-        try:
-            r = requests.get(url, timeout=self.timeout_sec)
-            r.raise_for_status()
-            html = r.text
-        except Exception as exc:
-            logger.warning("CVF ingestion failed: %s", exc)
+        # Search recent CVF conference pages (CVPR, ICCV, ECCV) for matching papers.
+        # Paper titles are in: <dt class="ptitle"><br><a href="...">Title</a></dt>
+        _RECENT_CONFS = ["CVPR2024", "CVPR2025", "ICCV2023", "ECCV2024"]
+        terms = set(self._keywords(query, max_terms=6))
+        if not terms:
             return []
 
-        pattern = re.compile(r"href='([^']+)'[^>]*>([^<]+)</a>")
-        matches = pattern.findall(html)
         items: List[PaperRecord] = []
-        lowered_query = query.lower()
-        for href, text in matches:
-            title = text.strip()
-            if lowered_query not in title.lower():
-                continue
-            full_url = href if href.startswith("http") else f"https://openaccess.thecvf.com/{href.lstrip('/')}"
-            items.append(
-                PaperRecord(
-                    id=href,
-                    title=title,
-                    abstract="",
-                    authors=[],
-                    venue="CVF",
-                    published_date=None,
-                    url=full_url,
-                    source=PaperSource.CVF,
-                )
-            )
+        for conf in _RECENT_CONFS:
             if len(items) >= limit:
                 break
+            url = f"https://openaccess.thecvf.com/{conf}?day=all"
+            try:
+                r = requests.get(url, timeout=30)  # These pages are large (~7MB)
+                r.raise_for_status()
+            except Exception as exc:
+                logger.warning("CVF %s fetch failed: %s", conf, exc)
+                continue
+            # Pattern: <dt class="ptitle"><br><a href="/content/...html">Title</a></dt>
+            paper_links = re.findall(
+                r'class="ptitle">(?:<br>)?\s*<a href="([^"]+)">([^<]+)</a>',
+                r.text,
+            )
+            for href, title in paper_links:
+                title = title.strip()
+                if not title:
+                    continue
+                title_lower = title.lower()
+                # Match if at least 2 keywords appear in the title
+                matches = sum(1 for t in terms if t in title_lower)
+                if matches >= 2:
+                    full_url = href if href.startswith("http") else f"https://openaccess.thecvf.com{href}"
+                    items.append(
+                        PaperRecord(
+                            id=f"cvf-{conf}-{title[:40]}",
+                            title=title,
+                            abstract="",
+                            authors=[],
+                            venue=conf,
+                            published_date=None,
+                            url=full_url,
+                            source=PaperSource.CVF,
+                        )
+                    )
+                    if len(items) >= limit:
+                        break
         return items
+
+    def _from_openalex(self, query: str, limit: int) -> List[PaperRecord]:
+        """Fetch papers from OpenAlex via the dedicated client."""
+        try:
+            from co_scientist.research.openalex import OpenAlexClient
+            client = OpenAlexClient()
+            return client.search(query, limit=limit)
+        except Exception as exc:
+            logger.warning("OpenAlex ingestion failed: %s", exc)
+            return []
 
     @staticmethod
     def _keywords(query: str, max_terms: int) -> List[str]:

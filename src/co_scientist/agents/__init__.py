@@ -7,6 +7,7 @@ from .paper_writer import PaperWriterAgent
 from .proximity import ProximityAgent
 from .ranking import RankingAgent
 from .reflection import ReflectionAgent
+from .supervisor import SupervisorAgent
 
 __all__ = [
     "CodingAgent",
@@ -18,4 +19,5 @@ __all__ = [
     "ProximityAgent",
     "RankingAgent",
     "ReflectionAgent",
+    "SupervisorAgent",
 ]

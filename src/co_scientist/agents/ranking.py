@@ -9,9 +9,13 @@ from co_scientist.agents.proximity import ProximityResult
 from co_scientist.llm.client import ClaudeClient
 from co_scientist.models import Hypothesis, TournamentMatch
 
+# Type alias: RankingAgent accepts either ClaudeClient or LLMProvider.
+# Both expose judge_pair(hypothesis_a, hypothesis_b, debate_depth) -> dict.
+from typing import Union
+
 
 class RankingAgent:
-    def __init__(self, llm: ClaudeClient, k_factor: int = 32) -> None:
+    def __init__(self, llm: Union[ClaudeClient, "LLMProvider"], k_factor: int = 32) -> None:
         self.llm = llm
         self.k_factor = k_factor
 

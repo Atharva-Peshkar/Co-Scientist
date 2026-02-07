@@ -13,12 +13,50 @@ class Settings(BaseSettings):
     # The CLI entrypoint uses get_settings(), which loads .env via python-dotenv.
     model_config = SettingsConfigDict(extra="ignore")
 
+    # -- LLM Provider Selection -----------------------------------------------
+    llm_provider: str = Field(default="claude", alias="LLM_PROVIDER")  # "claude" | "gemini" | "both"
+
+    # -- Claude (Anthropic) ---------------------------------------------------
     co_sci_model: str = Field(default="claude-sonnet-4-5-20250929", alias="CO_SCI_MODEL")
     anthropic_api_key: Optional[str] = Field(default=None, alias="ANTHROPIC_API_KEY")
     anthropic_timeout_sec: float = Field(default=120.0, alias="ANTHROPIC_TIMEOUT_SEC")
     anthropic_max_output_tokens: int = Field(default=4096, alias="ANTHROPIC_MAX_OUTPUT_TOKENS")
     anthropic_temperature: float = Field(default=0.2, alias="ANTHROPIC_TEMPERATURE")
 
+    # -- Gemini (Google) ------------------------------------------------------
+    gemini_model: str = Field(default="gemini-2.0-flash", alias="GEMINI_MODEL")
+    gemini_api_key: Optional[str] = Field(default=None, alias="GEMINI_API_KEY")
+    gemini_max_output_tokens: int = Field(default=4096, alias="GEMINI_MAX_OUTPUT_TOKENS")
+    gemini_temperature: float = Field(default=0.2, alias="GEMINI_TEMPERATURE")
+
+    # -- Per-agent LLM assignment (when provider="both") ----------------------
+    generation_llm: str = Field(default="claude", alias="GENERATION_LLM")
+    reflection_llm: str = Field(default="claude", alias="REFLECTION_LLM")
+    ranking_llm: str = Field(default="claude", alias="RANKING_LLM")
+    evolution_llm: str = Field(default="claude", alias="EVOLUTION_LLM")
+    meta_review_llm: str = Field(default="claude", alias="META_REVIEW_LLM")
+    supervisor_llm: str = Field(default="claude", alias="SUPERVISOR_LLM")
+
+    # -- Search & Tools -------------------------------------------------------
+    search_enabled: bool = Field(default=True, alias="SEARCH_ENABLED")
+    search_max_tool_rounds: int = Field(default=6, alias="SEARCH_MAX_TOOL_ROUNDS")
+    search_openalex_email: str = Field(default="", alias="SEARCH_OPENALEX_EMAIL")
+    search_semantic_scholar_api_key: Optional[str] = Field(default=None, alias="SEARCH_SEMANTIC_SCHOLAR_API_KEY")
+    search_pdf_max_pages: int = Field(default=20, alias="SEARCH_PDF_MAX_PAGES")
+    search_pdf_max_size_mb: int = Field(default=50, alias="SEARCH_PDF_MAX_SIZE_MB")
+    seed_expand_enabled: bool = Field(default=True, alias="SEED_EXPAND_ENABLED")
+    seed_expand_max_papers: int = Field(default=100, alias="SEED_EXPAND_MAX_PAPERS")
+
+    # -- Reflection -----------------------------------------------------------
+    reflection_sequential_passes: bool = Field(default=True, alias="REFLECTION_SEQUENTIAL_PASSES")
+
+    # -- Generation -----------------------------------------------------------
+    generation_enable_debates: bool = Field(default=True, alias="GENERATION_ENABLE_DEBATES")
+    generation_debate_rounds: int = Field(default=3, alias="GENERATION_DEBATE_ROUNDS")
+    generation_enable_expansion: bool = Field(default=True, alias="GENERATION_ENABLE_EXPANSION")
+    generation_enable_assumptions: bool = Field(default=True, alias="GENERATION_ENABLE_ASSUMPTIONS")
+
+    # -- Pipeline -------------------------------------------------------------
     max_iterations: int = Field(default=3, alias="MAX_ITERATIONS")
     top_k_hypotheses: int = Field(default=5, alias="TOP_K_HYPOTHESES")
     tournament_matches: int = Field(default=18, alias="TOURNAMENT_MATCHES")

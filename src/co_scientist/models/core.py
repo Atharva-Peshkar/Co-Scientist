@@ -22,6 +22,8 @@ class PaperSource(str, Enum):
     PMLR = "pmlr"
     SEMANTIC_SCHOLAR = "semanticscholar"
     ACL = "acl"
+    OPENALEX = "openalex"
+    WEB = "web"
     OTHER = "other"
 
 
@@ -33,6 +35,9 @@ class PaperRecord(BaseModel):
     venue: Optional[str] = None
     published_date: Optional[str] = None
     url: Optional[str] = None
+    full_text: Optional[str] = None
+    citation_count: Optional[int] = None
+    pdf_url: Optional[str] = None
     source: PaperSource = PaperSource.OTHER
 
 
@@ -54,6 +59,8 @@ class Hypothesis(BaseModel):
     created_iteration: int = 0
     citations: List[str] = Field(default_factory=list)
     evidence: List[EvidenceItem] = Field(default_factory=list)
+    search_context: List[str] = Field(default_factory=list)
+    generation_mode: str = "standard"
     critique: str = ""
     novelty_score: float = 0.0
     testability_score: float = 0.0
@@ -141,6 +148,7 @@ class MetaReview(BaseModel):
     recurring_issues: List[str] = Field(default_factory=list)
     prompt_feedback: str = ""
     research_overview: str = ""
+    research_contacts: List[str] = Field(default_factory=list)
 
 
 class ResearchState(BaseModel):
@@ -155,4 +163,5 @@ class ResearchState(BaseModel):
     runs: List[ExperimentRun] = Field(default_factory=list)
     verdicts: List[HypothesisVerdict] = Field(default_factory=list)
     meta_review: Optional[MetaReview] = None
+    supervisor_stats: Dict[str, Any] = Field(default_factory=dict)
     iteration: int = 0

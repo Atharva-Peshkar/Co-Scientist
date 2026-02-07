@@ -22,10 +22,13 @@ from co_scientist.agents import (
     ProximityAgent,
     RankingAgent,
     ReflectionAgent,
+    SupervisorAgent,
 )
 from co_scientist.analysis import VerdictEngine
 from co_scientist.config import Settings
 from co_scientist.llm import ClaudeClient
+from co_scientist.llm.providers import LLMProvider, ClaudeProvider, GeminiProvider, ToolDef
+from co_scientist.memory import ContextMemory
 from co_scientist.models import (
     ExperimentPlan,
     ExperimentRun,
@@ -42,6 +45,7 @@ from co_scientist.models import (
 from co_scientist.orchestration.state_store import StateStore
 from co_scientist.publishing import LatexBuilder
 from co_scientist.research import GapMiningService, ResearchIngestionService
+from co_scientist.tools import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -86,25 +90,110 @@ class PipelineNodes:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.llm = ClaudeClient(
-            model=settings.co_sci_model,
-            api_key=settings.anthropic_api_key,
-            timeout_sec=settings.anthropic_timeout_sec,
-            max_output_tokens=settings.anthropic_max_output_tokens,
-            temperature=settings.anthropic_temperature,
+
+        # -- Create LLM providers --
+        self.claude_provider: LLMProvider | None = None
+        self.gemini_provider: LLMProvider | None = None
+
+        if settings.llm_provider in ("claude", "both"):
+            self.claude_provider = ClaudeProvider(
+                model=settings.co_sci_model,
+                api_key=settings.anthropic_api_key,
+                timeout_sec=settings.anthropic_timeout_sec,
+                max_output_tokens=settings.anthropic_max_output_tokens,
+                temperature=settings.anthropic_temperature,
+            )
+
+        if settings.llm_provider in ("gemini", "both"):
+            self.gemini_provider = GeminiProvider(
+                model=settings.gemini_model,
+                api_key=settings.gemini_api_key,
+                max_output_tokens=settings.gemini_max_output_tokens,
+                temperature=settings.gemini_temperature,
+            )
+
+        # Default provider (used if per-agent assignment not specified)
+        self.default_llm: LLMProvider = self.claude_provider or self.gemini_provider  # type: ignore[assignment]
+        if self.default_llm is None:
+            raise ValueError(
+                "No LLM provider available. Set LLM_PROVIDER to 'claude' or 'gemini' "
+                "and provide the corresponding API key (ANTHROPIC_API_KEY or GEMINI_API_KEY)."
+            )
+
+        # -- Create tools and memory --
+        self.tool_registry = ToolRegistry(settings) if settings.search_enabled else None
+        self._memory: ContextMemory | None = None  # Created per-run in supervisor_loop
+
+        # Keep old ClaudeClient for backwards compat with agents not yet migrated
+        # Only create it when Claude is available (api key present or provider is claude)
+        if settings.llm_provider in ("claude", "both") or settings.anthropic_api_key:
+            self.llm = ClaudeClient(
+                model=settings.co_sci_model,
+                api_key=settings.anthropic_api_key,
+                timeout_sec=settings.anthropic_timeout_sec,
+                max_output_tokens=settings.anthropic_max_output_tokens,
+                temperature=settings.anthropic_temperature,
+            )
+        else:
+            self.llm = None  # type: ignore[assignment]
+
+        # -- Helper to get the right LLM for each agent --
+        def _get_llm(agent_name: str) -> LLMProvider:
+            if settings.llm_provider == "both":
+                assignment = getattr(settings, f"{agent_name}_llm", "claude")
+                if assignment == "gemini" and self.gemini_provider:
+                    return self.gemini_provider
+            return self.default_llm
+
+        # -- Create tools per agent --
+        def _get_tools(agent_name: str) -> list:
+            if self.tool_registry:
+                return self.tool_registry.get_tools_for_agent(agent_name)
+            return []
+
+        # -- Initialize agents with new interfaces --
+        self.generation = GenerationAgent(_get_llm("generation"), _get_tools("generation"))
+        self.reflection = ReflectionAgent(
+            _get_llm("reflection"), _get_tools("reflection"),
+            sequential=settings.reflection_sequential_passes,
         )
-        self.ingestion = ResearchIngestionService()
-        self.gap_mining = GapMiningService(self.llm)
-        self.generation = GenerationAgent(self.llm)
-        self.reflection = ReflectionAgent(self.llm)
         self.proximity = ProximityAgent()
-        self.ranking = RankingAgent(self.llm, k_factor=settings.tournament_k_factor)
-        self.evolution = EvolutionAgent(self.llm)
-        self.meta_review_agent = MetaReviewAgent(self.llm)
-        self.coding = CodingAgent(self.llm)
+        self.ranking = RankingAgent(_get_llm("ranking"), k_factor=settings.tournament_k_factor)
+        self.evolution = EvolutionAgent(_get_llm("evolution"), _get_tools("evolution"))
+        self.meta_review_agent = MetaReviewAgent(_get_llm("meta_review"), _get_tools("meta_review"))
+
+        # -- Agents that still use old ClaudeClient interface --
+        # These agents have not been migrated to LLMProvider yet.
+        # When running with gemini-only, self.llm may be None; these agents
+        # will fail at runtime if invoked without a Claude backend.
+        if self.llm is not None:
+            self.coding = CodingAgent(self.llm)
+            self.verdicts_engine = VerdictEngine(self.llm)
+            self.paper_writer = PaperWriterAgent(LatexBuilder(settings.paper_template_path), self.llm)
+        else:
+            logger.warning(
+                "ClaudeClient unavailable (gemini-only mode); "
+                "CodingAgent, VerdictEngine, PaperWriterAgent will not be available."
+            )
+            self.coding = None  # type: ignore[assignment]
+            self.verdicts_engine = None  # type: ignore[assignment]
+            self.paper_writer = None  # type: ignore[assignment]
         self.lab = LabManagerAgent(settings)
-        self.verdicts_engine = VerdictEngine(self.llm)
-        self.paper_writer = PaperWriterAgent(LatexBuilder(settings.paper_template_path), self.llm)
+
+        # -- Ingestion --
+        self.ingestion = ResearchIngestionService()
+        self.gap_mining = GapMiningService(self.llm) if self.llm is not None else None  # type: ignore[arg-type]
+
+        # -- Graph expander for Seed & Expand --
+        self.graph_expander = None
+        if settings.seed_expand_enabled:
+            from co_scientist.tools import GraphExpander, AcademicSearchTool
+            academic = AcademicSearchTool(
+                openalex_email=settings.search_openalex_email,
+                semantic_scholar_api_key=settings.search_semantic_scholar_api_key,
+            )
+            self.graph_expander = GraphExpander(academic_search=academic)
+
         self.state_store = StateStore(settings.run_root)
 
     # -- helpers to bridge PipelineState <-> ResearchState --
@@ -116,17 +205,51 @@ class PipelineNodes:
 
     # -- node functions --
     def ingest(self, gs: PipelineState) -> dict:
-        logger.info("[node] ingest — 📚 Fetching papers for: %s", gs["goal"][:80])
+        logger.info("[node] ingest -- Fetching papers for: %s", gs["goal"][:80])
         state = self._get_state(gs)
-        state.papers = self.ingestion.ingest(gs["goal"], limit_per_source=20)
-        logger.info("   → Found %d papers across all sources", len(state.papers))
+
+        # Seed & Expand (if enabled)
+        if self.graph_expander:
+            try:
+                graph_papers = self.graph_expander.expand(
+                    gs["goal"], max_papers=self.settings.seed_expand_max_papers,
+                )
+                logger.info("Seed & Expand found %d papers", len(graph_papers))
+                state.papers.extend(graph_papers)
+            except Exception as exc:
+                logger.warning("Seed & Expand failed: %s", exc)
+
+        # Existing keyword-based ingestion
+        keyword_papers = self.ingestion.ingest(gs["goal"], limit_per_source=20)
+        state.papers.extend(keyword_papers)
+
+        # Deduplicate
+        state.papers = self._dedupe_papers(state.papers)
+        logger.info("Total papers after dedup: %d", len(state.papers))
         self._save(gs)
         return {"research_state": state}
 
+    @staticmethod
+    def _dedupe_papers(papers: list) -> list:
+        """Deduplicate papers by normalized title."""
+        import re
+        seen: set = set()
+        deduped: list = []
+        for p in papers:
+            key = re.sub(r"[^a-z0-9]+", " ", p.title.lower()).strip()
+            if key not in seen:
+                seen.add(key)
+                deduped.append(p)
+        return deduped
+
     def mine_gaps(self, gs: PipelineState) -> dict:
-        logger.info("[node] mine_gaps — 🔍 Analyzing literature for research gaps...")
+        logger.info("[node] mine_gaps -- Analyzing literature for research gaps...")
         state = self._get_state(gs)
-        state.gaps = self.gap_mining.identify_gaps(gs["goal"], state.papers, limit=8)
+        if self.gap_mining is None:
+            logger.warning("GapMiningService unavailable (no ClaudeClient); skipping gap mining")
+            state.gaps = []
+        else:
+            state.gaps = self.gap_mining.identify_gaps(gs["goal"], state.papers, limit=8)
         logger.info("   → Identified %d research gaps", len(state.gaps))
 
         from pathlib import Path
@@ -138,33 +261,58 @@ class PipelineNodes:
 
     def generate(self, gs: PipelineState) -> dict:
         iteration = gs.get("iteration", 0)
-        logger.info("[node] generate — 💡 Generating hypotheses (iteration %d)...", iteration)
+        logger.info("[node] generate -- Generating hypotheses (iteration %d)...", iteration)
         state = self._get_state(gs)
-        generated = self.generation.run(
-            goal=gs["goal"],
-            gaps=state.gaps,
-            papers=state.papers,
-            count=gs["top_k"],
-            iteration=state.iteration,
-            meta_feedback=(state.meta_review.prompt_feedback if state.meta_review else ""),
-            existing_titles=[h.title for h in state.hypotheses],
-            constraints=state.constraints,
-        )
-        state.hypotheses.extend(generated)
-        logger.info("   → Generated %d new hypotheses (total: %d)", len(generated), len(state.hypotheses))
+
+        # Set memory on agent (per-run)
+        if self._memory:
+            self.generation.memory = self._memory
+
+        # Determine modes based on settings and iteration
+        modes = ["literature_exploration"]
+        if self.settings.generation_enable_debates and self.generation.tools:
+            modes.append("simulated_debate")
+        if self.settings.generation_enable_assumptions and self.generation.tools:
+            modes.append("assumption_identification")
+        if self.settings.generation_enable_expansion and iteration > 0 and self.generation.tools:
+            modes.append("research_expansion")
+
+        count_per_mode = max(1, gs["top_k"] // len(modes))
+
+        for mode in modes:
+            try:
+                generated = self.generation.run(
+                    goal=gs["goal"],
+                    gaps=state.gaps,
+                    papers=state.papers,
+                    count=count_per_mode,
+                    iteration=state.iteration,
+                    meta_feedback=(state.meta_review.prompt_feedback if state.meta_review else ""),
+                    existing_titles=[h.title for h in state.hypotheses],
+                    constraints=state.constraints,
+                    mode=mode,
+                )
+                state.hypotheses.extend(generated)
+                logger.info("Generated %d hypotheses in %s mode", len(generated), mode)
+            except Exception as exc:
+                logger.warning("Generation mode %s failed: %s", mode, exc)
+
+        logger.info("Total hypotheses after generate: %d", len(state.hypotheses))
         return {"research_state": state}
 
     def reflect(self, gs: PipelineState) -> dict:
         state = self._get_state(gs)
+        if self._memory:
+            self.reflection.memory = self._memory
         pending = [h for h in state.hypotheses if h.status == HypothesisStatus.PENDING]
-        logger.info("[node] reflect — 📝 Reviewing %d pending hypotheses (6-pass review)...", len(pending))
-        for i, h in enumerate(state.hypotheses):
+        logger.info("[node] reflect -- Reviewing %d pending hypotheses...", len(pending))
+        for h in state.hypotheses:
             if h.status == HypothesisStatus.PENDING:
-                review = self.reflection.run(h, state.papers, constraints=state.constraints)
+                review = self.reflection.run(h, state.papers, constraints=state.constraints, state=state)
                 state.reviews.append(review)
                 h.status = HypothesisStatus.REVIEWED
-                logger.info("   → Reviewed: %s", h.title[:60])
-        logger.info("   → Completed %d reviews (total: %d)", len(pending), len(state.reviews))
+                logger.info("Reviewed: %s", h.title[:60])
+        logger.info("Completed %d reviews (total: %d)", len(pending), len(state.reviews))
         return {"research_state": state}
 
     def rank(self, gs: PipelineState) -> dict:
@@ -207,10 +355,54 @@ class PipelineNodes:
         self._save(gs)
         return {"research_state": state, "iteration": state.iteration}
 
+    def supervisor_loop(self, gs: PipelineState) -> dict:
+        """Dynamic supervisor-driven orchestration loop."""
+        state = self._get_state(gs)
+
+        # Create memory for this run
+        from pathlib import Path
+        run_dir = Path(gs["run_dir"])
+        memory = ContextMemory(run_dir)
+        self._memory = memory
+
+        # Set memory on all agents that support it
+        self.generation.memory = memory
+        self.reflection.memory = memory
+        self.evolution.memory = memory
+        self.meta_review_agent.memory = memory
+
+        # Create supervisor with the correct LLM
+        supervisor_llm = self.default_llm
+        if self.settings.llm_provider == "both":
+            assignment = self.settings.supervisor_llm
+            if assignment == "gemini" and self.gemini_provider:
+                supervisor_llm = self.gemini_provider
+
+        supervisor = SupervisorAgent(supervisor_llm, memory, self.settings)
+
+        agents = {
+            "generation": self.generation,
+            "reflection": self.reflection,
+            "ranking": self.ranking,
+            "proximity": self.proximity,
+            "evolution": self.evolution,
+            "meta_review": self.meta_review_agent,
+        }
+
+        state = supervisor.run(state, agents)
+
+        # Persist memory and state
+        memory.save()
+        self._save(gs)
+        return {"research_state": state}
+
     def code_and_execute(self, gs: PipelineState) -> dict:
-        logger.info("[node] code_and_execute — 💻 Generating experiment code & running on Lambda...")
+        logger.info("[node] code_and_execute -- Generating experiment code & running on Lambda...")
         from pathlib import Path
         state = self._get_state(gs)
+        if self.coding is None:
+            logger.warning("CodingAgent unavailable; skipping code_and_execute")
+            return {"research_state": state}
         run_dir = Path(gs["run_dir"])
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
         runs: List[ExperimentRun] = []
@@ -254,10 +446,13 @@ class PipelineNodes:
         return {"research_state": state}
 
     def analyze(self, gs: PipelineState) -> dict:
-        logger.info("[node] analyze — 📊 Analyzing experiment results & computing verdicts...")
+        logger.info("[node] analyze -- Analyzing experiment results & computing verdicts...")
         from pathlib import Path
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
+        if self.verdicts_engine is None:
+            logger.warning("VerdictEngine unavailable; skipping analysis")
+            return {"research_state": state}
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
         try:
             state.verdicts = self.verdicts_engine.evaluate(top, state.runs)
@@ -273,9 +468,13 @@ class PipelineNodes:
         return {"research_state": state}
 
     def write_paper(self, gs: PipelineState) -> dict:
-        logger.info("[node] write_paper — 📄 Generating research paper...")
+        logger.info("[node] write_paper -- Generating research paper...")
         from pathlib import Path
         state = self._get_state(gs)
+        if self.paper_writer is None:
+            logger.warning("PaperWriterAgent unavailable; skipping paper writing")
+            self._save(gs)
+            return {"research_state": state}
         run_dir = Path(gs["run_dir"])
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
         try:
@@ -315,19 +514,6 @@ class PipelineNodes:
         except Exception as exc:
             logger.warning("[node] compile_pdf_remote failed (non-fatal): %s", exc)
         return {}
-
-
-# ---------------------------------------------------------------------------
-# Conditional routing
-# ---------------------------------------------------------------------------
-
-def _should_continue(gs: PipelineState) -> str:
-    """Route back to 'generate' if iterations remain, else proceed to execution."""
-    current = gs.get("iteration", 0)
-    max_iter = gs.get("max_iterations", 3)
-    if current < max_iter:
-        return "generate"
-    return "code_and_execute"
 
 
 # ---------------------------------------------------------------------------
@@ -415,38 +601,29 @@ def _write_analysis_report(run_dir: Path, state: ResearchState) -> None:
 # ---------------------------------------------------------------------------
 
 def build_graph(settings: Settings) -> StateGraph:
-    """Construct and return the (uncompiled) LangGraph StateGraph."""
+    """Construct and return the (uncompiled) LangGraph StateGraph.
+
+    The iterative generate/reflect/rank/evolve/meta_review loop is now
+    managed by the ``SupervisorAgent`` inside the ``supervisor_loop`` node,
+    replacing the previous fixed conditional routing.
+    """
     nodes = PipelineNodes(settings)
 
     graph = StateGraph(PipelineState)
 
     graph.add_node("ingest", nodes.ingest)
     graph.add_node("mine_gaps", nodes.mine_gaps)
-    graph.add_node("generate", nodes.generate)
-    graph.add_node("reflect", nodes.reflect)
-    graph.add_node("rank", nodes.rank)
-    graph.add_node("evolve", nodes.evolve)
-    graph.add_node("meta_review", nodes.meta_review)
+    graph.add_node("supervisor_loop", nodes.supervisor_loop)
     graph.add_node("code_and_execute", nodes.code_and_execute)
     graph.add_node("analyze", nodes.analyze)
     graph.add_node("write_paper", nodes.write_paper)
     graph.add_node("compile_pdf_remote", nodes.compile_pdf_remote)
 
-    # Linear flow: START -> ingest -> mine_gaps -> generate
+    # Linear flow with supervisor loop replacing the fixed iteration
     graph.add_edge(START, "ingest")
     graph.add_edge("ingest", "mine_gaps")
-    graph.add_edge("mine_gaps", "generate")
-
-    # Iterative loop: generate -> reflect -> rank -> evolve -> meta_review -> conditional
-    graph.add_edge("generate", "reflect")
-    graph.add_edge("reflect", "rank")
-    graph.add_edge("rank", "evolve")
-    graph.add_edge("evolve", "meta_review")
-
-    # Conditional: if iterations remain -> generate, else -> code_and_execute
-    graph.add_conditional_edges("meta_review", _should_continue)
-
-    # Post-iteration: code_and_execute -> analyze -> write_paper -> compile_pdf -> END
+    graph.add_edge("mine_gaps", "supervisor_loop")
+    graph.add_edge("supervisor_loop", "code_and_execute")
     graph.add_edge("code_and_execute", "analyze")
     graph.add_edge("analyze", "write_paper")
     graph.add_edge("write_paper", "compile_pdf_remote")

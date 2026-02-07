@@ -1,0 +1,451 @@
+"""Supervisor Agent — manages the worker task queue and allocates resources.
+
+From the paper: "The Supervisor agent manages the worker task queue, assigns
+specialized agents to these processes, and allocates computational resources."
+
+The supervisor runs the main research loop.  Each iteration it:
+1. Calculates statistics about the current research state.
+2. Asks the LLM to decide what tasks to run next.
+3. Dispatches each task to the appropriate agent.
+4. Writes updated stats to Context Memory.
+5. Checks the terminal condition (max iterations / LLM stop signal / Elo
+   convergence).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Dict, List, Optional
+
+from co_scientist.config import Settings
+from co_scientist.llm.providers import LLMProvider
+from co_scientist.memory import ContextMemory
+from co_scientist.models import Hypothesis, HypothesisStatus, ResearchState
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Supervisor Agent
+# ---------------------------------------------------------------------------
+
+class SupervisorAgent:
+    """Orchestrates the research loop by delegating work to specialised agents."""
+
+    def __init__(
+        self,
+        llm: LLMProvider,
+        memory: ContextMemory,
+        settings: Settings,
+    ) -> None:
+        self.llm = llm
+        self.memory = memory
+        self.settings = settings
+
+    # ------------------------------------------------------------------
+    # Main loop
+    # ------------------------------------------------------------------
+
+    def run(
+        self,
+        state: ResearchState,
+        agents: Dict[str, Any],
+    ) -> ResearchState:
+        """Main supervisor loop.  Runs until a terminal condition is reached.
+
+        Args:
+            state: Current :class:`ResearchState`.
+            agents: Dict of agent instances keyed by role name::
+
+                {
+                    "generation": GenerationAgent,
+                    "reflection": ReflectionAgent,
+                    "ranking":    RankingAgent,
+                    "proximity":  ProximityAgent,
+                    "evolution":  EvolutionAgent,
+                    "meta_review": MetaReviewAgent,
+                }
+
+        Returns:
+            The updated :class:`ResearchState` after all iterations complete.
+        """
+        max_iter = self.settings.max_iterations
+        logger.info(
+            "Supervisor: starting research loop (max_iterations=%d, goal=%s)",
+            max_iter, state.goal[:80],
+        )
+
+        for iteration in range(max_iter):
+            state.iteration = iteration
+            logger.info("=== Supervisor iteration %d / %d ===", iteration + 1, max_iter)
+
+            # 1. Calculate statistics
+            stats = self._calculate_statistics(state)
+            stats["iteration"] = iteration
+            logger.info("Stats: %s", json.dumps(stats, default=str))
+
+            # 2. Ask LLM what to do next
+            tasks = self._decide_next_tasks(stats, state)
+            logger.info("Planned tasks: %s", json.dumps(tasks, default=str))
+
+            # 3. Execute each task (stop early if LLM signalled stop)
+            stop_signalled = False
+            for task in tasks:
+                agent_name = task.get("agent", "")
+                if agent_name == "__stop__":
+                    stop_signalled = True
+                    continue
+                if agent_name not in agents:
+                    logger.warning("Supervisor: unknown agent '%s', skipping", agent_name)
+                    continue
+                self._execute_task(task, state, agents)
+
+            # 4. Write stats to Context Memory
+            updated_stats = self._calculate_statistics(state)
+            updated_stats["iteration"] = iteration
+            self.memory.write("supervisor_stats", updated_stats)
+            state.supervisor_stats = updated_stats
+
+            # 5. Check terminal condition (includes LLM stop signal)
+            if stop_signalled or self._check_terminal(updated_stats, iteration):
+                logger.info("Supervisor: terminal condition reached at iteration %d", iteration)
+                break
+
+        logger.info(
+            "Supervisor: loop finished after %d iterations, %d hypotheses total",
+            state.iteration + 1, len(state.hypotheses),
+        )
+        return state
+
+    # ------------------------------------------------------------------
+    # Statistics
+    # ------------------------------------------------------------------
+
+    def _calculate_statistics(self, state: ResearchState) -> Dict[str, Any]:
+        """Compute a snapshot of the current research state.
+
+        Returns:
+            Dict with keys: hypotheses_generated, hypotheses_reviewed,
+            hypotheses_unreviewed, tournament_matches, top_elo, avg_elo,
+            iteration.
+        """
+        reviewed_ids = {r.hypothesis_id for r in state.reviews}
+        all_hyps = state.hypotheses
+        elo_scores = [h.elo_score for h in all_hyps] if all_hyps else [1200.0]
+
+        return {
+            "hypotheses_generated": len(all_hyps),
+            "hypotheses_reviewed": len(reviewed_ids),
+            "hypotheses_unreviewed": len(all_hyps) - len(reviewed_ids),
+            "tournament_matches": len(state.matches),
+            "top_elo": max(elo_scores),
+            "avg_elo": sum(elo_scores) / len(elo_scores),
+            "iteration": state.iteration,
+        }
+
+    # ------------------------------------------------------------------
+    # Task planning (LLM-driven)
+    # ------------------------------------------------------------------
+
+    def _decide_next_tasks(
+        self,
+        stats: Dict[str, Any],
+        state: ResearchState,
+    ) -> List[Dict[str, Any]]:
+        """Ask the LLM to decide what tasks to run next.
+
+        Returns:
+            A list of task dicts, e.g.::
+
+                [
+                    {"agent": "generation", "mode": "literature_exploration", "count": 3},
+                    {"agent": "reflection", "count": 5},
+                    {"agent": "ranking"},
+                    {"agent": "evolution"},
+                    {"agent": "meta_review"},
+                ]
+        """
+        # Prepend memory context
+        memory_context = ""
+        ctx = self.memory.get_agent_context("supervisor")
+        if ctx:
+            memory_context = f"{ctx}\n\n"
+
+        system = (
+            "You are the Supervisor Agent in an AI co-scientist system. "
+            "You manage the worker task queue and allocate computational resources. "
+            "Based on the current statistics and research state, decide what tasks "
+            "to run in this iteration. You must return a JSON list of tasks."
+        )
+        prompt = (
+            f"{memory_context}"
+            f"Research goal: {state.goal}\n\n"
+            f"Current statistics:\n{json.dumps(stats, indent=2, default=str)}\n\n"
+            "Available agents and their capabilities:\n"
+            "- generation: Generate new hypotheses. Params: mode (literature_exploration|simulated_debate|assumption_identification|research_expansion), count (int)\n"
+            "- reflection: Review hypotheses. Params: count (int, number of unreviewed hypotheses to review)\n"
+            "- ranking: Run tournament matches to rank hypotheses via Elo. No extra params.\n"
+            "- proximity: Compute hypothesis similarity matrix. No extra params.\n"
+            "- evolution: Evolve top hypotheses into improved children. Params: max_children (int)\n"
+            "- meta_review: Synthesize reviews, generate feedback, map research landscape. No extra params.\n\n"
+            "Guidelines:\n"
+            "- If there are few hypotheses (< 5), prioritize generation.\n"
+            "- If there are many unreviewed hypotheses, prioritize reflection.\n"
+            "- Run ranking after reflection to update Elo scores.\n"
+            "- Run proximity before ranking (needed for match pairing).\n"
+            "- Run evolution after ranking to improve top hypotheses.\n"
+            "- Run meta_review periodically (every 1-2 iterations) to provide feedback.\n"
+            "- You may also return {\"stop\": true} as one of the tasks to signal that "
+            "the research is complete and the loop should terminate.\n\n"
+            "Decide what to do next. Return a JSON list of task objects."
+        )
+
+        data = self.llm.json(
+            system=system,
+            prompt=prompt,
+            schema_hint={
+                "tasks": [
+                    {"agent": "string", "mode": "string", "count": 0},
+                ]
+            },
+        )
+
+        # Handle different response formats
+        if isinstance(data, dict):
+            tasks = data.get("tasks", [])
+            if not tasks and "agent" in data:
+                # Single task returned as a dict
+                tasks = [data]
+        elif isinstance(data, list):
+            tasks = data
+        else:
+            tasks = []
+
+        # Validate tasks
+        valid_tasks: List[Dict[str, Any]] = []
+        for t in tasks:
+            if not isinstance(t, dict):
+                continue
+            if t.get("stop"):
+                logger.info("Supervisor: LLM signalled stop")
+                valid_tasks.append({"agent": "__stop__"})
+                continue
+            agent_name = t.get("agent", "")
+            if agent_name:
+                valid_tasks.append(t)
+
+        # Fallback: if LLM returned nothing useful, provide a sensible default
+        if not valid_tasks:
+            logger.warning("Supervisor: LLM returned no valid tasks, using defaults")
+            valid_tasks = self._default_tasks(stats)
+
+        return valid_tasks
+
+    def _default_tasks(self, stats: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Provide a sensible default task list when the LLM gives no useful output."""
+        tasks: List[Dict[str, Any]] = []
+        if stats["hypotheses_generated"] < 5:
+            tasks.append({"agent": "generation", "mode": "literature_exploration", "count": 5})
+        if stats["hypotheses_unreviewed"] > 0:
+            tasks.append({"agent": "reflection", "count": min(5, stats["hypotheses_unreviewed"])})
+        if stats["hypotheses_reviewed"] >= 2:
+            tasks.append({"agent": "proximity"})
+            tasks.append({"agent": "ranking"})
+        if stats["hypotheses_reviewed"] >= 4:
+            tasks.append({"agent": "evolution", "max_children": 3})
+        if stats["iteration"] > 0 and stats["iteration"] % 2 == 0:
+            tasks.append({"agent": "meta_review"})
+        return tasks or [{"agent": "generation", "mode": "literature_exploration", "count": 5}]
+
+    # ------------------------------------------------------------------
+    # Task execution
+    # ------------------------------------------------------------------
+
+    def _execute_task(
+        self,
+        task: Dict[str, Any],
+        state: ResearchState,
+        agents: Dict[str, Any],
+    ) -> None:
+        """Dispatch a single task to the appropriate agent.
+
+        Modifies *state* in place.
+        """
+        agent_name = task.get("agent", "")
+
+        if agent_name == "__stop__":
+            return
+
+        logger.info("Supervisor: executing task agent=%s params=%s", agent_name, task)
+
+        try:
+            if agent_name == "generation":
+                self._run_generation(task, state, agents["generation"])
+
+            elif agent_name == "reflection":
+                self._run_reflection(task, state, agents["reflection"])
+
+            elif agent_name == "proximity":
+                self._run_proximity(state, agents["proximity"])
+
+            elif agent_name == "ranking":
+                self._run_ranking(state, agents)
+
+            elif agent_name == "evolution":
+                self._run_evolution(task, state, agents["evolution"])
+
+            elif agent_name == "meta_review":
+                self._run_meta_review(state, agents["meta_review"])
+
+            else:
+                logger.warning("Supervisor: unhandled agent '%s'", agent_name)
+
+        except Exception:
+            logger.exception("Supervisor: task failed (agent=%s)", agent_name)
+
+    def _run_generation(
+        self,
+        task: Dict[str, Any],
+        state: ResearchState,
+        agent: Any,
+    ) -> None:
+        """Execute a generation task."""
+        count = int(task.get("count", 5))
+        mode = str(task.get("mode", "literature_exploration"))
+        existing_titles = [h.title for h in state.hypotheses]
+
+        meta_feedback = ""
+        if state.meta_review:
+            meta_feedback = state.meta_review.prompt_feedback
+
+        new_hyps = agent.run(
+            goal=state.goal,
+            gaps=state.gaps,
+            papers=state.papers,
+            count=count,
+            iteration=state.iteration,
+            meta_feedback=meta_feedback,
+            existing_titles=existing_titles,
+            constraints=state.constraints,
+            mode=mode,
+        )
+        state.hypotheses.extend(new_hyps)
+        logger.info("Generation: produced %d new hypotheses", len(new_hyps))
+
+    def _run_reflection(
+        self,
+        task: Dict[str, Any],
+        state: ResearchState,
+        agent: Any,
+    ) -> None:
+        """Execute a reflection task on unreviewed hypotheses."""
+        reviewed_ids = {r.hypothesis_id for r in state.reviews}
+        unreviewed = [h for h in state.hypotheses if h.id not in reviewed_ids]
+        count = int(task.get("count", len(unreviewed)))
+        targets = unreviewed[:count]
+
+        for hyp in targets:
+            review = agent.run(
+                hypothesis=hyp,
+                papers=state.papers,
+                constraints=state.constraints,
+            )
+            state.reviews.append(review)
+            hyp.status = HypothesisStatus.REVIEWED
+
+        logger.info("Reflection: reviewed %d hypotheses", len(targets))
+
+    def _run_proximity(self, state: ResearchState, agent: Any) -> None:
+        """Execute a proximity (similarity) computation."""
+        if len(state.hypotheses) < 2:
+            logger.info("Proximity: skipped (fewer than 2 hypotheses)")
+            return
+        # Store on state for ranking to use
+        state._proximity_result = agent.run(state.hypotheses)  # type: ignore[attr-defined]
+        logger.info("Proximity: computed similarity for %d hypotheses", len(state.hypotheses))
+
+    def _run_ranking(self, state: ResearchState, agents: Dict[str, Any]) -> None:
+        """Execute a ranking tournament."""
+        if len(state.hypotheses) < 2:
+            logger.info("Ranking: skipped (fewer than 2 hypotheses)")
+            return
+
+        # Ensure proximity is available
+        proximity_result = getattr(state, "_proximity_result", None)
+        if proximity_result is None:
+            if "proximity" in agents:
+                proximity_result = agents["proximity"].run(state.hypotheses)
+            else:
+                logger.warning("Ranking: no proximity result available, skipping")
+                return
+
+        matches = agents["ranking"].run_tournament(
+            hypotheses=state.hypotheses,
+            proximity=proximity_result,
+            num_matches=self.settings.tournament_matches,
+        )
+        state.matches.extend(matches)
+        logger.info("Ranking: completed %d tournament matches", len(matches))
+
+    def _run_evolution(
+        self,
+        task: Dict[str, Any],
+        state: ResearchState,
+        agent: Any,
+    ) -> None:
+        """Execute an evolution task."""
+        max_children = int(task.get("max_children", 4))
+        children = agent.run(
+            hypotheses=state.hypotheses,
+            reviews=state.reviews,
+            max_children=max_children,
+            iteration=state.iteration,
+            constraints=state.constraints,
+        )
+        state.hypotheses.extend(children)
+        logger.info("Evolution: produced %d children", len(children))
+
+    def _run_meta_review(self, state: ResearchState, agent: Any) -> None:
+        """Execute a meta-review task."""
+        meta = agent.run(
+            hypotheses=state.hypotheses,
+            reviews=state.reviews,
+            matches=state.matches,
+            constraints=state.constraints,
+        )
+        state.meta_review = meta
+        logger.info("Meta-review: completed (issues=%d)", len(meta.recurring_issues))
+
+    # ------------------------------------------------------------------
+    # Terminal condition
+    # ------------------------------------------------------------------
+
+    def _check_terminal(self, stats: Dict[str, Any], iteration: int) -> bool:
+        """Determine whether the supervisor loop should stop.
+
+        Conditions (any one triggers termination):
+            1. ``iteration >= max_iterations - 1``
+            2. Elo scores have stabilised (top Elo very close to average).
+            3. The LLM signalled stop (handled in ``_decide_next_tasks``).
+        """
+        max_iter = self.settings.max_iterations
+
+        # Condition 1: iteration limit
+        if iteration >= max_iter - 1:
+            logger.info("Terminal: reached max iterations (%d)", max_iter)
+            return True
+
+        # Condition 2: Elo convergence (top within 20 points of average
+        #              and at least 10 hypotheses generated)
+        top_elo = stats.get("top_elo", 1200.0)
+        avg_elo = stats.get("avg_elo", 1200.0)
+        n_hyps = stats.get("hypotheses_generated", 0)
+        if n_hyps >= 10 and abs(top_elo - avg_elo) < 20.0:
+            logger.info(
+                "Terminal: Elo converged (top=%.1f, avg=%.1f, n=%d)",
+                top_elo, avg_elo, n_hyps,
+            )
+            return True
+
+        return False
