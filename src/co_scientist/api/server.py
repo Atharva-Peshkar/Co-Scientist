@@ -6,6 +6,7 @@ Provides REST API and WebSocket endpoints for real-time log streaming.
 import asyncio
 import json
 import logging
+import queue
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -152,8 +153,50 @@ async def get_run_status(run_id: str):
 
 @app.get("/api/runs")
 async def list_runs():
-    """List all research runs."""
-    return {"runs": list(runs.values())}
+    """List all research runs (in-memory + on-disk history)."""
+    all_runs = list(runs.values())
+    # Also scan outputs/ for past runs with saved logs
+    if OUTPUTS_ROOT.exists():
+        for d in sorted(OUTPUTS_ROOT.iterdir(), reverse=True):
+            if d.is_dir() and d.name.startswith("run_"):
+                rid = d.name
+                if any(r.get("run_id") == rid for r in all_runs):
+                    continue
+                log_file = d / "frontend_logs.json"
+                goal_text = ""
+                if (d / "literature_review.md").exists():
+                    try:
+                        header = (d / "literature_review.md").read_text(encoding="utf-8")[:300]
+                        import re as _re
+                        m = _re.search(r"\*\*Goal:\*\*\s*(.+)", header)
+                        if m:
+                            goal_text = m.group(1).strip()
+                    except Exception:
+                        pass
+                all_runs.append({
+                    "run_id": rid,
+                    "status": "completed" if (d / "paper" / "main.tex").exists() else "finished",
+                    "phase": "complete",
+                    "progress": 1.0,
+                    "prompt": goal_text,
+                    "started_at": rid.replace("run_", "")[:15],
+                    "has_logs": log_file.exists(),
+                    "has_pdf": (d / "paper" / "main.pdf").exists(),
+                })
+    return {"runs": all_runs}
+
+
+@app.get("/api/run/{run_id}/logs")
+async def get_run_logs(run_id: str):
+    """Return saved logs for a past run."""
+    # Check in-memory first
+    if run_id in runs and runs[run_id].get("logs"):
+        return {"logs": runs[run_id]["logs"]}
+    # Check on-disk
+    log_file = OUTPUTS_ROOT / run_id / "frontend_logs.json"
+    if log_file.exists():
+        return {"logs": json.loads(log_file.read_text(encoding="utf-8"))}
+    raise HTTPException(status_code=404, detail="Logs not found")
 
 
 # ---- PDF endpoint: serve the generated paper PDF ----
@@ -223,41 +266,120 @@ async def websocket_endpoint(websocket: WebSocket, run_id: str):
         manager.disconnect(websocket, run_id)
 
 
-async def run_research_pipeline(run_id: str, prompt: str, options: dict):
-    """
-    Execute the Co-Scientist research pipeline.
-    Broadcasts progress updates via WebSocket.
-    """
-    async def log(message: str, phase: str = None, progress: float = None):
-        """Helper to log and broadcast messages."""
+# ---------------------------------------------------------------------------
+# Node-name → (frontend phase, progress) mapping
+# ---------------------------------------------------------------------------
+NODE_PHASE_MAP: Dict[str, tuple] = {
+    "ingest":            ("literature_ingestion",   0.10),
+    "mine_gaps":         ("literature_ingestion",   0.20),
+    "generate":          ("hypothesis_generation",  0.30),
+    "reflect":           ("hypothesis_generation",  0.42),
+    "rank":              ("tournament",             0.52),
+    "evolve":            ("tournament",             0.60),
+    "meta_review":       ("tournament",             0.65),
+    "code_and_execute":  ("experiment_execution",   0.72),
+    "analyze":           ("paper_writing",          0.88),
+    "write_paper":       ("paper_writing",          0.93),
+    "compile_pdf_remote":("paper_writing",          0.97),
+}
+
+
+class _QueueLogHandler(logging.Handler):
+    """Logging handler that puts records into a thread-safe queue."""
+
+    def __init__(self, q: queue.Queue) -> None:
+        super().__init__()
+        self.q = q
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.q.put_nowait(record)
+        except Exception:
+            pass
+
+
+async def _drain_log_queue(
+    q: queue.Queue,
+    run_id: str,
+    stop_event: asyncio.Event,
+) -> None:
+    """Async loop that drains the thread-safe queue and broadcasts to WebSocket."""
+    while not stop_event.is_set() or not q.empty():
+        try:
+            record: logging.LogRecord = q.get_nowait()
+        except Exception:
+            await asyncio.sleep(0.15)
+            continue
+
+        msg = record.getMessage()
         timestamp = datetime.now().isoformat()
-        log_entry = f"[{timestamp}] {message}"
-        
+
+        # Determine phase/progress from node markers in the log message
+        phase = None
+        progress = None
+        for node_name, (p, pr) in NODE_PHASE_MAP.items():
+            if f"[node] {node_name}" in msg:
+                phase = p
+                progress = pr
+                break
+
         if run_id in runs:
-            runs[run_id]["logs"].append(log_entry)
+            runs[run_id]["logs"].append(f"[{timestamp}] {msg}")
             if phase:
                 runs[run_id]["phase"] = phase
             if progress is not None:
                 runs[run_id]["progress"] = progress
-        
+
+        await manager.broadcast(run_id, {
+            "type": "log",
+            "message": msg,
+            "timestamp": timestamp,
+            "phase": phase or runs.get(run_id, {}).get("phase"),
+            "progress": progress or runs.get(run_id, {}).get("progress", 0),
+        })
+
+
+async def run_research_pipeline(run_id: str, prompt: str, options: dict):
+    """
+    Execute the Co-Scientist research pipeline.
+    Captures all co_scientist.* logs and broadcasts them to the frontend via WebSocket.
+    """
+    async def ws_log(message: str, phase: str = None, progress: float = None):
+        """Directly broadcast a message (used for server-level events)."""
+        timestamp = datetime.now().isoformat()
+        if run_id in runs:
+            runs[run_id]["logs"].append(f"[{timestamp}] {message}")
+            if phase:
+                runs[run_id]["phase"] = phase
+            if progress is not None:
+                runs[run_id]["progress"] = progress
         await manager.broadcast(run_id, {
             "type": "log",
             "message": message,
             "timestamp": timestamp,
             "phase": phase or runs.get(run_id, {}).get("phase"),
-            "progress": progress or runs.get(run_id, {}).get("progress", 0)
+            "progress": progress or runs.get(run_id, {}).get("progress", 0),
         })
-    
+
+    # Set up log-forwarding: pipeline thread → queue → async consumer → WebSocket
+    log_queue: queue.Queue = queue.Queue()
+    handler = _QueueLogHandler(log_queue)
+    handler.setLevel(logging.INFO)
+    pipeline_logger = logging.getLogger("co_scientist")
+    pipeline_logger.addHandler(handler)
+    stop_event = asyncio.Event()
+    drain_task = asyncio.create_task(_drain_log_queue(log_queue, run_id, stop_event))
+
     try:
         from co_scientist.config import get_settings
         from co_scientist.orchestration import CoScientistPipeline
 
         runs[run_id]["status"] = "running"
-        await log("Initializing Co-Scientist pipeline...", phase="initialization", progress=0.05)
+        await ws_log("🔬 Initializing Co-Scientist pipeline...", phase="initialization", progress=0.05)
 
         settings = get_settings()
         pipeline = CoScientistPipeline(settings)
-        await log("Configuration loaded, starting pipeline...", phase="literature_ingestion", progress=0.1)
+        await ws_log("✅ Configuration loaded — starting pipeline...", phase="literature_ingestion", progress=0.08)
 
         # Run the full pipeline in a background thread (it's synchronous)
         result_run_id, final_state = await asyncio.to_thread(
@@ -267,28 +389,54 @@ async def run_research_pipeline(run_id: str, prompt: str, options: dict):
             execute_remote=True,
         )
 
+        # Stop the drain loop and flush remaining logs
+        stop_event.set()
+        await drain_task
+
         runs[run_id]["status"] = "completed"
         runs[run_id]["progress"] = 1.0
-        await log("Research pipeline completed successfully!", phase="complete", progress=1.0)
+        await ws_log("✅ Research pipeline completed successfully!", phase="complete", progress=1.0)
+
+        # Persist logs to disk so history can replay them
+        _save_logs_to_disk(result_run_id, runs.get(run_id, {}).get("logs", []))
 
         await manager.broadcast(run_id, {
             "type": "complete",
             "status": "completed",
-            "runId": run_id,
-            "summary": f"Research completed! Generated {len(final_state.hypotheses)} hypotheses, {len(final_state.verdicts)} verdicts. Paper PDF is ready.",
+            "runId": result_run_id,
+            "summary": (
+                f"Research completed! Generated {len(final_state.hypotheses)} hypotheses, "
+                f"{len(final_state.verdicts)} verdicts. Paper PDF is ready."
+            ),
             "message": "Pipeline finished successfully",
         })
 
     except Exception as e:
+        stop_event.set()
+        await drain_task
         logger.error(f"Pipeline error: {e}")
         runs[run_id]["status"] = "error"
-        await log(f"Error: {str(e)}", phase="error")
+        await ws_log(f"❌ Error: {str(e)}", phase="error")
         await manager.broadcast(run_id, {
             "type": "error",
             "status": "error",
-            "message": str(e)
+            "message": str(e),
         })
+    finally:
+        pipeline_logger.removeHandler(handler)
 
+
+
+def _save_logs_to_disk(pipeline_run_id: str, logs: list) -> None:
+    """Persist frontend logs to the run directory for history replay."""
+    try:
+        run_dir = OUTPUTS_ROOT / pipeline_run_id
+        if run_dir.exists():
+            (run_dir / "frontend_logs.json").write_text(
+                json.dumps(logs, indent=2), encoding="utf-8"
+            )
+    except Exception as exc:
+        logger.warning("Failed to save logs to disk: %s", exc)
 
 
 def start_server(host: str = "0.0.0.0", port: int = 8000):

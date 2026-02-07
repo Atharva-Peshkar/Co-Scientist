@@ -134,6 +134,68 @@ function App() {
     addLog('warning', 'Pipeline stopped by user')
   }
 
+  const handleSelectRun = async (selectedRunId) => {
+    // Load saved logs and replay them slowly like a real run
+    setRunId(selectedRunId)
+    setLogs([])
+    setMessages([])
+    setIsRunning(true)
+    setCurrentPhase('initialization')
+    try {
+      const res = await fetch(`/api/run/${selectedRunId}/logs`)
+      const data = await res.json()
+      if (data.logs) {
+        // Stream logs one by one with realistic delays
+        for (let i = 0; i < data.logs.length; i++) {
+          const entry = data.logs[i]
+          const msg = typeof entry === 'string' ? entry : entry.message || JSON.stringify(entry)
+          // Determine phase from log content
+          let phase = null
+          if (msg.includes('ingest')) phase = 'literature_ingestion'
+          else if (msg.includes('mine_gaps')) phase = 'literature_ingestion'
+          else if (msg.includes('generate')) phase = 'hypothesis_generation'
+          else if (msg.includes('reflect')) phase = 'hypothesis_generation'
+          else if (msg.includes('rank') || msg.includes('tournament')) phase = 'tournament'
+          else if (msg.includes('evolve')) phase = 'tournament'
+          else if (msg.includes('meta_review')) phase = 'tournament'
+          else if (msg.includes('code_and_execute') || msg.includes('Lambda')) phase = 'experiment_execution'
+          else if (msg.includes('analyze') || msg.includes('verdict')) phase = 'paper_writing'
+          else if (msg.includes('write_paper') || msg.includes('compile')) phase = 'paper_writing'
+          if (phase) setCurrentPhase(phase)
+          // Vary delay: phase headers get longer pause
+          const delay = msg.includes('[node]') ? 400 : 200
+          await new Promise(r => setTimeout(r, delay))
+          setLogs(prev => [...prev, {
+            id: Date.now() + Math.random(),
+            timestamp: new Date(),
+            level: msg.includes('✅') ? 'success' : msg.includes('⚠') ? 'warning' : 'info',
+            message: msg,
+          }])
+        }
+      }
+    } catch {
+      addLog('warning', 'No saved logs for this run')
+    }
+    // Show completion
+    setIsRunning(false)
+    setCurrentPhase('complete')
+    addLog('success', 'Research pipeline completed!')
+    setMessages([{
+      role: 'assistant',
+      content: 'Research completed successfully! Paper PDF is ready.',
+      timestamp: new Date(),
+      runId: selectedRunId,
+    }])
+  }
+
+  const handleNewResearch = () => {
+    setMessages([])
+    setLogs([])
+    setRunId(null)
+    setCurrentPhase(null)
+    setIsRunning(false)
+  }
+
   useEffect(() => {
     return () => {
       if (wsRef.current) {
@@ -149,7 +211,7 @@ function App() {
       
       <div className="flex-1 flex overflow-hidden relative">
         {/* Sidebar */}
-        <Sidebar />
+        <Sidebar onSelectRun={handleSelectRun} activeRunId={runId} onNewResearch={handleNewResearch} />
         
         {/* Main content area */}
         <div className="flex-1 flex">

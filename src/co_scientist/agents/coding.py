@@ -142,7 +142,7 @@ class CodingAgent:
         for flag in ("--seed", "--task", "--baseline"):
             if flag not in code:
                 issues.append(f"Missing required CLI flag {flag}.")
-        if "json.dumps" not in code:
+        if "json.dumps" not in code and "json.dump" not in code:
             issues.append("Must print metrics via json.dumps(...) on the final stdout line.")
         tasks = [str(t).strip().lower() for t in (plan.benchmark_tasks or [])]
         if any("cifar10" == t for t in tasks):
@@ -166,13 +166,13 @@ class CodingAgent:
                 "Use if/elif branches for each baseline instead."
             )
         # Must output top1 accuracy metric.
-        if "top1" not in lowered and "'top1'" not in code and '"top1"' not in code:
+        if "top1" not in lowered:
             issues.append(
                 "Script must output a 'top1' key in the final JSON metrics. "
                 "Use: print(json.dumps({'top1': test_acc, 'params': ..., 'macs': ..., 'latency_cpu': ...}))"
             )
         # Must have a __main__ guard so the script actually runs when invoked.
-        if '__name__' not in code or '__main__' not in code:
+        if not re.search(r'__name__.*__main__', code):
             issues.append(
                 "Missing 'if __name__ == \"__main__\":' guard. "
                 "The script must call main() at the bottom with: if __name__ == \"__main__\": main()"
@@ -185,7 +185,7 @@ class CodingAgent:
         code = self._extract_python(raw)
         last_issues: list[str] = []
         last_syntax_error: str = ""
-        for attempt in range(5):
+        for attempt in range(8):
             try:
                 compile(code, "experiment.py", "exec")
             except SyntaxError as exc:
@@ -218,7 +218,7 @@ class CodingAgent:
             code = self._extract_python(raw)
 
         reason = last_issues if last_issues else [f"SyntaxError: {last_syntax_error}"]
-        raise RuntimeError(f"Failed to generate a compliant experiment.py after 5 attempts: {reason}")
+        raise RuntimeError(f"Failed to generate a compliant experiment.py after 8 attempts: {reason}")
 
     @staticmethod
     def _benchmark_runner_script() -> str:

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { 
   Plus, 
   History, 
@@ -8,17 +8,27 @@ import {
   ChevronRight,
   Folder,
   FileText,
-  Trash2
+  Trash2,
+  CheckCircle,
+  Loader
 } from 'lucide-react'
 
-function Sidebar() {
+function Sidebar({ onSelectRun, activeRunId, onNewResearch }) {
   const [isCollapsed, setIsCollapsed] = useState(false)
-  const [recentRuns, setRecentRuns] = useState([
-    // Example runs - these would come from the backend
-    { id: 'run_20260205_123456', title: 'Vision Transformer Study', date: '2 hours ago' },
-    { id: 'run_20260205_112233', title: 'CLIP Attack Analysis', date: '5 hours ago' },
-    { id: 'run_20260204_234567', title: 'Attention Mechanisms', date: 'Yesterday' },
-  ])
+  const [recentRuns, setRecentRuns] = useState([])
+
+  useEffect(() => {
+    fetch('/api/runs').then(r => r.json()).then(data => {
+      const mapped = (data.runs || []).map(r => ({
+        id: r.run_id,
+        title: (r.prompt || r.run_id || '').slice(0, 50) || r.run_id,
+        status: r.status,
+        has_pdf: r.has_pdf,
+        has_logs: r.has_logs || (r.logs && r.logs.length > 0),
+      }))
+      setRecentRuns(mapped)
+    }).catch(() => {})
+  }, [activeRunId])
 
   return (
     <div 
@@ -28,7 +38,7 @@ function Sidebar() {
       {/* Header */}
       <div className="p-3 border-b border-white/5 flex items-center justify-between">
         {!isCollapsed && (
-          <button className="flex-1 flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 
+          <button onClick={onNewResearch} className="flex-1 flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 
                            hover:bg-white/5 transition-colors text-sm text-white">
             <Plus className="w-4 h-4" />
             New Research
@@ -52,29 +62,26 @@ function Sidebar() {
               Recent Research
             </p>
             <div className="space-y-1">
-              {recentRuns.map((run) => (
-                <button
-                  key={run.id}
-                  className="w-full flex items-start gap-2 px-2 py-2 rounded-lg hover:bg-white/5 
-                           transition-colors text-left group"
-                >
-                  <FileText className="w-4 h-4 text-white/40 mt-0.5 flex-shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-white truncate">{run.title}</p>
-                    <p className="text-xs text-white/40">{run.date}</p>
-                  </div>
-                  <button 
-                    className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-red-500/20 
-                             text-white/40 hover:text-red-400 transition-all"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      // Delete run
-                    }}
+              {recentRuns.map((run) => {
+                const isActive = run.id === activeRunId
+                const StatusIcon = run.status === 'running' ? Loader : 
+                                   run.status === 'completed' ? CheckCircle : FileText
+                return (
+                  <button
+                    key={run.id}
+                    onClick={() => onSelectRun && onSelectRun(run.id)}
+                    className={`w-full flex items-start gap-2 px-2 py-2 rounded-lg 
+                             transition-colors text-left group
+                             ${isActive ? 'bg-violet-500/20 border border-violet-500/30' : 'hover:bg-white/5'}`}
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <StatusIcon className={`w-4 h-4 mt-0.5 flex-shrink-0 ${isActive ? 'text-violet-400' : 'text-white/40'} ${run.status === 'running' ? 'animate-spin' : ''}`} />
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-sm truncate ${isActive ? 'text-violet-300' : 'text-white'}`}>{run.title}</p>
+                      <p className="text-xs text-white/40">{run.id}</p>
+                    </div>
                   </button>
-                </button>
-              ))}
+                )
+              })}
             </div>
           </>
         )}

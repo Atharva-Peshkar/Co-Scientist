@@ -116,18 +116,19 @@ class PipelineNodes:
 
     # -- node functions --
     def ingest(self, gs: PipelineState) -> dict:
-        logger.info("[node] ingest — fetching papers for: %s", gs["goal"])
+        logger.info("[node] ingest — 📚 Fetching papers for: %s", gs["goal"][:80])
         state = self._get_state(gs)
         state.papers = self.ingestion.ingest(gs["goal"], limit_per_source=20)
+        logger.info("   → Found %d papers across all sources", len(state.papers))
         self._save(gs)
         return {"research_state": state}
 
     def mine_gaps(self, gs: PipelineState) -> dict:
-        logger.info("[node] mine_gaps")
+        logger.info("[node] mine_gaps — 🔍 Analyzing literature for research gaps...")
         state = self._get_state(gs)
         state.gaps = self.gap_mining.identify_gaps(gs["goal"], state.papers, limit=8)
+        logger.info("   → Identified %d research gaps", len(state.gaps))
 
-        # Write literature review and gap report
         from pathlib import Path
         run_dir = Path(gs["run_dir"])
         _write_literature_review(run_dir, state)
@@ -136,7 +137,8 @@ class PipelineNodes:
         return {"research_state": state}
 
     def generate(self, gs: PipelineState) -> dict:
-        logger.info("[node] generate — iteration %d", gs.get("iteration", 0))
+        iteration = gs.get("iteration", 0)
+        logger.info("[node] generate — 💡 Generating hypotheses (iteration %d)...", iteration)
         state = self._get_state(gs)
         generated = self.generation.run(
             goal=gs["goal"],
@@ -149,20 +151,24 @@ class PipelineNodes:
             constraints=state.constraints,
         )
         state.hypotheses.extend(generated)
+        logger.info("   → Generated %d new hypotheses (total: %d)", len(generated), len(state.hypotheses))
         return {"research_state": state}
 
     def reflect(self, gs: PipelineState) -> dict:
-        logger.info("[node] reflect — reviewing %d pending hypotheses", sum(1 for h in self._get_state(gs).hypotheses if h.status == HypothesisStatus.PENDING))
         state = self._get_state(gs)
-        for h in state.hypotheses:
+        pending = [h for h in state.hypotheses if h.status == HypothesisStatus.PENDING]
+        logger.info("[node] reflect — 📝 Reviewing %d pending hypotheses (6-pass review)...", len(pending))
+        for i, h in enumerate(state.hypotheses):
             if h.status == HypothesisStatus.PENDING:
                 review = self.reflection.run(h, state.papers, constraints=state.constraints)
                 state.reviews.append(review)
                 h.status = HypothesisStatus.REVIEWED
+                logger.info("   → Reviewed: %s", h.title[:60])
+        logger.info("   → Completed %d reviews (total: %d)", len(pending), len(state.reviews))
         return {"research_state": state}
 
     def rank(self, gs: PipelineState) -> dict:
-        logger.info("[node] rank — tournament")
+        logger.info("[node] rank — 🏆 Running Elo tournament (%d matches)...", gs["tournament_matches"])
         state = self._get_state(gs)
         prox = self.proximity.run(state.hypotheses)
         matches = self.ranking.run_tournament(
@@ -171,11 +177,15 @@ class PipelineNodes:
             num_matches=gs["tournament_matches"],
         )
         state.matches.extend(matches)
+        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:3]
+        for h in top:
+            logger.info("   → Top: %s (Elo=%.0f)", h.title[:50], h.elo_score)
         return {"research_state": state}
 
     def evolve(self, gs: PipelineState) -> dict:
-        logger.info("[node] evolve")
+        logger.info("[node] evolve — 🧬 Evolving top hypotheses...")
         state = self._get_state(gs)
+        before = len(state.hypotheses)
         children = self.evolution.run(
             hypotheses=state.hypotheses,
             reviews=state.reviews,
@@ -183,64 +193,103 @@ class PipelineNodes:
             constraints=state.constraints,
         )
         state.hypotheses.extend(children)
+        logger.info("   → Created %d child hypotheses (total: %d)", len(children), len(state.hypotheses))
         return {"research_state": state}
 
     def meta_review(self, gs: PipelineState) -> dict:
-        logger.info("[node] meta_review")
+        logger.info("[node] meta_review — 📊 Summarizing iteration feedback...")
         state = self._get_state(gs)
         state.meta_review = self.meta_review_agent.run(
             state.hypotheses, state.reviews, state.matches, constraints=state.constraints,
         )
         state.iteration += 1
+        logger.info("   → Iteration %d complete — meta-review generated", state.iteration)
         self._save(gs)
         return {"research_state": state, "iteration": state.iteration}
 
     def code_and_execute(self, gs: PipelineState) -> dict:
-        logger.info("[node] code_and_execute")
+        logger.info("[node] code_and_execute — 💻 Generating experiment code & running on Lambda...")
         from pathlib import Path
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
         runs: List[ExperimentRun] = []
         for idx, h in enumerate(top, start=1):
-            h_dir = run_dir / f"h_{idx}_{h.id}"
-            h_dir.mkdir(parents=True, exist_ok=True)
-            plan = self.coding.build_experiment_plan(h, constraints=state.constraints)
-            state.experiment_plans.append(plan)
-            workspace = self.coding.write_workspace(plan, h, h_dir, constraints=state.constraints)
-            if gs.get("execute_remote", True):
-                run = self.lab.execute(h, workspace, h_dir)
-            else:
-                run = None
-            if run is not None:
-                runs.append(run)
+            try:
+                logger.info("   → Building experiment for hypothesis %d/%d: %s", idx, len(top), h.title[:50])
+                h_dir = run_dir / f"h_{idx}_{h.id}"
+                h_dir.mkdir(parents=True, exist_ok=True)
+                plan = self.coding.build_experiment_plan(h, constraints=state.constraints)
+                # Keep the matrix small for speed: 1 task, 2 baselines, 1 seed
+                plan.benchmark_tasks = plan.benchmark_tasks[:1]
+                plan.baselines = plan.baselines[:2]
+                plan.seeds = plan.seeds[:1]
+                state.experiment_plans.append(plan)
+                logger.info("   → Writing workspace (tasks=%s, baselines=%s)", plan.benchmark_tasks, plan.baselines)
+                workspace = self.coding.write_workspace(plan, h, h_dir, constraints=state.constraints)
+                if gs.get("execute_remote", True):
+                    logger.info("   🚀 Uploading & executing on Lambda GPU instance...")
+                    run = self.lab.execute(h, workspace, h_dir)
+                else:
+                    run = None
+                if run is not None:
+                    runs.append(run)
+                    logger.info("   → Execution %s — status: %s", h.title[:40], run.status)
+            except Exception as exc:
+                logger.warning("   ⚠️ Experiment for hypothesis %d failed (non-fatal): %s", idx, exc)
+                # Create a failed run record so verdicts can still be generated
+                runs.append(ExperimentRun(
+                    hypothesis_id=h.id,
+                    instance_id="",
+                    instance_ip="",
+                    status="FAILED",
+                    stdout="",
+                    stderr=str(exc),
+                    metrics={},
+                    duration_sec=0.0,
+                    cost_usd=None,
+                ))
         state.runs.extend(runs)
+        logger.info("   → Completed %d experiment runs", len(runs))
         return {"research_state": state}
 
     def analyze(self, gs: PipelineState) -> dict:
-        logger.info("[node] analyze — verdicts")
+        logger.info("[node] analyze — 📊 Analyzing experiment results & computing verdicts...")
         from pathlib import Path
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
-        state.verdicts = self.verdicts_engine.evaluate(top, state.runs)
-        _write_analysis_report(run_dir, state)
+        try:
+            state.verdicts = self.verdicts_engine.evaluate(top, state.runs)
+            for v in state.verdicts:
+                logger.info("   → Verdict: %s (confidence=%.2f)", v.verdict, v.confidence)
+        except Exception as exc:
+            logger.warning("   ⚠️ Verdict analysis failed (non-fatal): %s", exc)
+            state.verdicts = []
+        try:
+            _write_analysis_report(run_dir, state)
+        except Exception:
+            pass
         return {"research_state": state}
 
     def write_paper(self, gs: PipelineState) -> dict:
-        logger.info("[node] write_paper")
+        logger.info("[node] write_paper — 📄 Generating research paper...")
         from pathlib import Path
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
-        self.paper_writer.write(
-            goal=gs["goal"],
-            papers=state.papers,
-            hypotheses=top,
-            verdicts=state.verdicts,
-            run_dir=run_dir,
-            constraints=state.constraints,
-        )
+        try:
+            self.paper_writer.write(
+                goal=gs["goal"],
+                papers=state.papers,
+                hypotheses=top,
+                verdicts=state.verdicts,
+                run_dir=run_dir,
+                constraints=state.constraints,
+            )
+            logger.info("   → LaTeX paper written to %s/paper/main.tex", run_dir)
+        except Exception as exc:
+            logger.error("   ❌ Paper writing failed: %s", exc)
         self._save(gs)
         return {"research_state": state}
 
@@ -255,8 +304,14 @@ class PipelineNodes:
         if not (paper_dir / "main.tex").exists():
             logger.warning("[node] compile_pdf_remote — no main.tex found")
             return {}
+        logger.info("[node] compile_pdf_remote — 📤 Compiling PDF on Lambda instance...")
         try:
             self.lab.compile_latex_remote(paper_dir)
+            pdf = paper_dir / "main.pdf"
+            if pdf.exists():
+                logger.info("   → PDF compiled successfully (%d KB)", pdf.stat().st_size // 1024)
+            else:
+                logger.warning("   → PDF compilation did not produce main.pdf")
         except Exception as exc:
             logger.warning("[node] compile_pdf_remote failed (non-fatal): %s", exc)
         return {}
