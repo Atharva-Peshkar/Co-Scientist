@@ -70,6 +70,11 @@ class Hypothesis(BaseModel):
     trueskill_mu: float = 25.0
     trueskill_sigma: float = 8.333
     matches_played: int = 0
+    # Novelty metrics
+    novelty_distance: float = 0.0       # Semantic distance from seed corpus (0-1, higher = more novel)
+    composite_score: float = 0.0        # α * trueskill_conservative + (1-α) * novelty_distance
+    # Negative knowledge
+    known_failures: List[str] = Field(default_factory=list)  # Failed approaches this relates to
     status: HypothesisStatus = HypothesisStatus.PENDING
 
 

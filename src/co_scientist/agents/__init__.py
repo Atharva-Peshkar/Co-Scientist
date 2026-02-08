@@ -1,6 +1,7 @@
 from .coding import CodingAgent
 from .evolution import EvolutionAgent
 from .generation import GenerationAgent
+from .novelty import compute_composite_scores, compute_novelty_distances, get_diverse_top_k
 from .lab_manager import LabManagerAgent
 from .meta_review import MetaReviewAgent
 from .paper_writer import PaperWriterAgent

@@ -56,6 +56,16 @@ class Settings(BaseSettings):
     generation_enable_expansion: bool = Field(default=True, alias="GENERATION_ENABLE_EXPANSION")
     generation_enable_assumptions: bool = Field(default=True, alias="GENERATION_ENABLE_ASSUMPTIONS")
 
+    # -- Novelty vs Quality Balance -------------------------------------------
+    # α controls the balance: 0.0 = pure novelty, 1.0 = pure quality (TrueSkill)
+    # 0.6 = balanced default (slightly favors quality for safety)
+    # Incremental researchers: set to 0.8. Breakthrough seekers: set to 0.3.
+    novelty_quality_alpha: float = Field(default=0.6, alias="NOVELTY_QUALITY_ALPHA")
+    # α decays toward this floor as iterations progress (explore more over time)
+    novelty_alpha_floor: float = Field(default=0.4, alias="NOVELTY_ALPHA_FLOOR")
+    # Enable cross-pollination (structural abstraction → search adjacent fields)
+    cross_pollination_enabled: bool = Field(default=True, alias="CROSS_POLLINATION_ENABLED")
+
     # -- Pipeline -------------------------------------------------------------
     max_iterations: int = Field(default=3, alias="MAX_ITERATIONS")
     top_k_hypotheses: int = Field(default=5, alias="TOP_K_HYPOTHESES")

@@ -176,24 +176,41 @@ class ReflectionAgent:
                 recurrent_review=empty,
             )
 
-        # ---- Pass 2: Full Review (WITH tools) ----------------------------
-        logger.info("Reflection pass 2/6: Full Review (with tools)")
+        # ---- Pass 2: Full Review + Negative Knowledge (WITH tools) ---------
+        logger.info("Reflection pass 2/6: Full Review + Negative Knowledge (with tools)")
         system_2 = (
-            "You are a thorough scientific reviewer. Search for papers related "
-            "to this hypothesis. Check if it has been done before. Evaluate "
-            "novelty, correctness, and feasibility."
+            "You are a thorough scientific reviewer. Your job has two parts:\n\n"
+            "PART 1 — NOVELTY & CORRECTNESS: Search for papers related to this "
+            "hypothesis. Check if it has been done before. Evaluate novelty, "
+            "correctness, and feasibility.\n\n"
+            "PART 2 — NEGATIVE KNOWLEDGE (The Graveyard): Specifically search "
+            "for papers where similar approaches were TRIED AND FAILED. Look for "
+            "papers with 'Limitations' sections, negative results, or 'Future Work' "
+            "that describes what didn't work. If you find failed approaches related "
+            "to this hypothesis, list them in the 'issues' field with prefix "
+            "'[KNOWN FAILURE]'. This prevents the scientist from repeating dead-end "
+            "experiments."
         )
         prompt_2 = (
             f"{memory_context}"
             f"{hypothesis_block}\n\n"
             f"{_format_prior_reviews(completed)}\n\n"
-            "Perform a full review. Use your search tools to find related work "
-            "and assess novelty. Return your review as structured JSON."
+            "Perform a full review. Use your search tools to:\n"
+            "1. Find related work and assess novelty\n"
+            "2. Search for FAILED attempts at similar approaches (negative knowledge)\n"
+            "3. Check 'Limitations' and 'Future Work' sections of relevant papers\n\n"
+            "Return your review as structured JSON. Include any known failures "
+            "in the 'issues' list with '[KNOWN FAILURE]' prefix."
         )
         data_2 = self.llm.json(system_2, prompt_2, schema_hint=REVIEW_SCHEMA, tools=self.tools)
         full_review = _parse_review(data_2)
         completed.append(("Full Review", full_review))
         logger.info("Pass 2 verdict: %s (confidence %.2f)", full_review.verdict, full_review.confidence)
+
+        # Extract known failures and store on hypothesis
+        for issue in full_review.issues:
+            if "[KNOWN FAILURE]" in issue:
+                hypothesis.known_failures.append(issue.replace("[KNOWN FAILURE]", "").strip())
 
         # ---- Pass 3: Deep Verification (WITH tools) ----------------------
         logger.info("Reflection pass 3/6: Deep Verification (with tools)")

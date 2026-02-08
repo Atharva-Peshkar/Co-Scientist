@@ -101,6 +101,36 @@ class SupervisorAgent:
                     continue
                 self._execute_task(task, state, agents)
 
+            # 3b. Compute novelty scores (Devil's Advocate)
+            if state.hypotheses and state.papers:
+                try:
+                    from co_scientist.agents.novelty import (
+                        compute_novelty_distances,
+                        compute_composite_scores,
+                    )
+                    compute_novelty_distances(state.hypotheses, state.papers)
+                    compute_composite_scores(
+                        state.hypotheses,
+                        alpha=self.settings.novelty_quality_alpha,
+                        iteration=iteration,
+                        max_iterations=max_iter,
+                        alpha_floor=self.settings.novelty_alpha_floor,
+                    )
+                except Exception as exc:
+                    logger.warning("Supervisor: novelty scoring failed: %s", exc)
+
+            # 3c. Cross-pollination — structural abstraction + adjacent field search
+            if (
+                self.settings.cross_pollination_enabled
+                and iteration > 0
+                and "generation" in agents
+                and state.hypotheses
+            ):
+                try:
+                    self._run_cross_pollination(state, agents["generation"])
+                except Exception as exc:
+                    logger.warning("Supervisor: cross-pollination failed: %s", exc)
+
             # 4. Write stats to Context Memory
             updated_stats = self._calculate_statistics(state)
             updated_stats["iteration"] = iteration
@@ -420,6 +450,80 @@ class SupervisorAgent:
     # ------------------------------------------------------------------
     # Terminal condition
     # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Cross-pollination (The Stranger)
+    # ------------------------------------------------------------------
+
+    def _run_cross_pollination(self, state: ResearchState, generation_agent: Any) -> None:
+        """Force lateral discovery by abstracting the problem structure and
+        searching in adjacent fields.
+
+        The Supervisor LLM abstracts the research goal into a domain-agnostic
+        form, then generates hypotheses that bridge the original field with
+        insights from unrelated domains.
+        """
+        logger.info("Supervisor: running cross-pollination (The Stranger)")
+
+        # Step 1: LLM abstracts the problem structure
+        abstraction = self.llm.text(
+            system=(
+                "You are an interdisciplinary research strategist. Your job is to "
+                "identify the ABSTRACT STRUCTURE of a research problem, then find "
+                "analogous problems in completely different scientific fields."
+            ),
+            prompt=(
+                f"Research goal: {state.goal}\n\n"
+                f"Current top hypotheses:\n"
+                + "\n".join(f"- {h.title}" for h in sorted(
+                    state.hypotheses, key=lambda h: h.composite_score or h.trueskill_mu, reverse=True
+                )[:5])
+                + "\n\n"
+                "Step 1: What is the ABSTRACT STRUCTURE of this problem? "
+                "(e.g., 'optimizing 3D reconstruction from sparse 2D observations' "
+                "→ abstract: 'inferring high-dimensional structure from low-dimensional projections')\n\n"
+                "Step 2: Name 3 completely DIFFERENT scientific fields that solve "
+                "analogous structural problems. For each, suggest a specific search "
+                "query that could find papers with transferable insights.\n\n"
+                "Format your response as:\n"
+                "ABSTRACT STRUCTURE: ...\n"
+                "FIELD 1: [field name] — Query: [search query]\n"
+                "FIELD 2: [field name] — Query: [search query]\n"
+                "FIELD 3: [field name] — Query: [search query]"
+            ),
+        )
+
+        logger.info("Cross-pollination abstraction:\n%s", abstraction[:500])
+
+        # Step 2: Store the abstraction in context memory for the generation agent
+        self.memory.write("cross_pollination_abstraction", abstraction)
+
+        # Step 3: Run generation in research_expansion mode with the abstraction
+        # The generation agent reads this from memory and searches adjacent fields
+        try:
+            existing_titles = [h.title for h in state.hypotheses]
+            meta_feedback = ""
+            if state.meta_review:
+                meta_feedback = state.meta_review.prompt_feedback
+
+            cross_hyps = generation_agent.run(
+                goal=state.goal,
+                gaps=state.gaps,
+                papers=state.papers,
+                count=2,  # Just 2 cross-pollination hypotheses per iteration
+                iteration=state.iteration,
+                meta_feedback=meta_feedback + f"\n\nCROSS-POLLINATION CONTEXT:\n{abstraction}",
+                existing_titles=existing_titles,
+                constraints=state.constraints,
+                mode="research_expansion",
+            )
+            state.hypotheses.extend(cross_hyps)
+            logger.info(
+                "Cross-pollination generated %d hypotheses from adjacent fields",
+                len(cross_hyps),
+            )
+        except Exception as exc:
+            logger.warning("Cross-pollination generation failed: %s", exc)
 
     def _check_terminal(self, stats: Dict[str, Any], iteration: int) -> bool:
         """Determine whether the supervisor loop should stop.
