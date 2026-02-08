@@ -1,6 +1,5 @@
 import React, { useRef, useMemo, useEffect, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { EffectComposer, Bloom, ChromaticAberration } from '@react-three/postprocessing'
 import * as THREE from 'three'
 
 /*
@@ -327,16 +326,8 @@ export default function GeometricScene({ dimmed = false }) {
           material-transparent={true}
         />
 
-        {/* Post-processing */}
-        <EffectComposer>
-          <Bloom
-            intensity={0.8}
-            luminanceThreshold={0.2}
-            luminanceSmoothing={0.9}
-            radius={0.8}
-          />
-          <ChromaticAberration offset={[0.0005, 0.0005]} />
-        </EffectComposer>
+        {/* Ambient light for subtle shading */}
+        <ambientLight intensity={0.15} />
       </Canvas>
     </div>
   )
