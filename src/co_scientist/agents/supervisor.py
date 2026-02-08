@@ -50,16 +50,36 @@ class SupervisorAgent:
     def _parse_research_plan(self, state: ResearchState) -> None:
         """Parse the research goal into structured evaluation criteria (Paper Section 3.2)."""
         result = self.llm.json(
-            system="You are a research planning specialist. Parse the given research goal into a structured research plan.",
-            prompt=f"Research goal: {state.goal}\n\nConstraints provided: {json.dumps(state.constraints, default=str)}\n\n"
-                   "Extract a structured research plan with the following fields:\n"
-                   "1. domain: The primary research domain (e.g., 'biology', 'cs_ml', 'social_science', 'physics', 'general')\n"
-                   "2. evaluation_criteria: List of criteria for evaluating hypotheses (e.g., ['novelty', 'feasibility', 'clinical_relevance'])\n"
-                   "3. constraints: List of specific constraints (e.g., ['must use publicly available datasets', 'budget under $1000'])\n"
-                   "4. preferences: List of preferences (e.g., ['prefer methods with strong theoretical grounding'])\n"
-                   "5. key_terms: List of 5-10 important technical terms for this research area\n"
-                   "6. success_criteria: What would constitute a successful outcome\n"
-                   "Return JSON.",
+            system=(
+                "You are the **Chief Research Architect** of an elite scientific discovery engine.\n"
+                "Your goal is to translate a scientist's high-level research intent into a structured, "
+                "machine-readable Research Plan.\n\n"
+                "You must infer the **implicit constraints** of the scientist's domain:\n"
+                "- If they study drug repurposing, implicit constraints include: low toxicity, synthesizability, oral bioavailability\n"
+                "- If they study transformer architectures, implicit constraints include: computational efficiency, scalability, reproducibility\n"
+                "- If they study materials science, implicit constraints include: fabrication feasibility, cost, stability under operating conditions\n"
+                "- If they study social science, implicit constraints include: ethical approval, sample representativeness, cultural generalizability\n"
+                "- If they study aerospace engineering, implicit constraints include: safety margins, weight limits, regulatory compliance\n\n"
+                "TASK:\n"
+                "1. Analyze the research goal carefully\n"
+                "2. Identify the specific scientific domain and sub-domain\n"
+                "3. Infer standard success metrics for that domain (e.g., p-values for biology, accuracy/F1 for ML, yield % for chemistry)\n"
+                "4. Define anti-goals: what the system should explicitly AVOID\n\n"
+                "ANTI-HALLUCINATION: Only include constraints and criteria that are logically entailed by the "
+                "research goal and domain. Do NOT invent requirements the scientist did not imply."
+            ),
+            prompt=(
+                f"Research goal: {state.goal}\n\n"
+                f"Constraints provided by the scientist: {json.dumps(state.constraints, default=str)}\n\n"
+                "Return ONLY valid JSON with these fields:\n"
+                "- domain: Primary research domain (e.g., 'molecular_biology', 'computer_vision', 'materials_science', 'clinical_medicine', 'aerospace')\n"
+                "- evaluation_criteria: List of criteria for evaluating hypotheses, SPECIFIC to this domain (not generic)\n"
+                "- constraints: List of hard constraints (budget, equipment, ethical, regulatory) — include both explicit and inferred\n"
+                "- preferences: List of soft preferences (methodology style, risk tolerance, preferred experimental paradigms)\n"
+                "- key_terms: 5-10 important technical terms for search queries in this specific sub-field\n"
+                "- success_criteria: What would constitute a successful research outcome, with domain-appropriate metrics\n"
+                "- anti_goals: What to explicitly AVOID (common pitfalls in this domain, e.g., 'overfitting to benchmark quirks' for ML, 'ignoring off-target effects' for drug discovery)"
+            ),
             schema_hint={
                 "domain": "string",
                 "evaluation_criteria": ["string"],
@@ -67,6 +87,7 @@ class SupervisorAgent:
                 "preferences": ["string"],
                 "key_terms": ["string"],
                 "success_criteria": "string",
+                "anti_goals": ["string"],
             },
         )
         # Store in context memory so all agents can access it
@@ -306,10 +327,27 @@ class SupervisorAgent:
             memory_context = f"{ctx}\n\n"
 
         system = (
-            "You are the Supervisor Agent in an AI co-scientist system. "
-            "You manage the worker task queue and allocate computational resources. "
-            "Based on the current statistics and research state, decide what tasks "
-            "to run in this iteration. You must return a JSON list of tasks."
+            "You are the **Supervisor Agent** orchestrating an AI co-scientist system.\n"
+            "You manage a team of specialized agents: Generation (creates hypotheses), "
+            "Reflection (reviews them), Ranking (compares pairs via TrueSkill tournament), "
+            "Proximity (computes similarity), Evolution (improves top hypotheses), and "
+            "Meta-review (synthesizes feedback).\n\n"
+            "Your task: Given the current research state and statistics, decide the OPTIMAL "
+            "sequence of agent tasks for this iteration. Think strategically:\n\n"
+            "STRATEGIC PRINCIPLES:\n"
+            "- Early iterations (few hypotheses): prioritize GENERATION to build hypothesis diversity\n"
+            "- After generation: prioritize REFLECTION so hypotheses get quality assessment before ranking\n"
+            "- After reflection: run PROXIMITY then RANKING (proximity MUST precede ranking for informed match pairing)\n"
+            "- After ranking: EVOLUTION to improve winners, META_REVIEW to capture learnings and guide next iteration\n"
+            "- If all hypotheses are similar (low diversity), trigger research_expansion or simulated_debate generation modes\n"
+            "- If TrueSkill sigma is still high (>5.0 average), more ranking matches are needed to resolve uncertainty\n"
+            "- If the research plan specifies particular evaluation criteria, ensure agents focus on those\n\n"
+            "DIMINISHING RETURNS AWARENESS:\n"
+            "- Do NOT keep generating if you already have 15+ unreviewed hypotheses — review first\n"
+            "- Do NOT keep ranking if sigma is already low (<3.0) — the ordering is stable\n"
+            "- Signal STOP when: (a) top hypotheses have converged in quality, (b) multiple evolution rounds "
+            "have not improved scores, or (c) the research landscape has been thoroughly explored\n\n"
+            "You must return a JSON list of tasks."
         )
         prompt = (
             f"{memory_context}"
@@ -318,18 +356,16 @@ class SupervisorAgent:
             "Available agents and their capabilities:\n"
             "- generation: Generate new hypotheses. Params: mode (literature_exploration|simulated_debate|assumption_identification|research_expansion), count (int)\n"
             "- reflection: Review hypotheses. Params: count (int, number of unreviewed hypotheses to review)\n"
-            "- ranking: Run tournament matches to rank hypotheses via Elo. No extra params.\n"
-            "- proximity: Compute hypothesis similarity matrix. No extra params.\n"
+            "- ranking: Run TrueSkill tournament matches to rank hypotheses. No extra params.\n"
+            "- proximity: Compute hypothesis similarity matrix. No extra params. MUST run before ranking.\n"
             "- evolution: Evolve top hypotheses into improved children. Params: max_children (int)\n"
             "- meta_review: Synthesize reviews, generate feedback, map research landscape. No extra params.\n\n"
-            "Guidelines:\n"
-            "- If there are few hypotheses (< 5), prioritize generation.\n"
-            "- If there are many unreviewed hypotheses, prioritize reflection.\n"
-            "- Run ranking after reflection to update Elo scores.\n"
-            "- Run proximity before ranking (needed for match pairing).\n"
-            "- Run evolution after ranking to improve top hypotheses.\n"
-            "- Run meta_review periodically (every 1-2 iterations) to provide feedback.\n"
-            "- You may also return {\"stop\": true} as one of the tasks to signal that "
+            "ORDERING CONSTRAINTS:\n"
+            "- proximity MUST come before ranking (ranking uses similarity for match pairing)\n"
+            "- reflection SHOULD come before ranking (need reviewed hypotheses to rank meaningfully)\n"
+            "- evolution SHOULD come after ranking (evolve the winners, not random hypotheses)\n"
+            "- meta_review is best at the END of an iteration (summarizes everything that happened)\n\n"
+            "You may also return {\"stop\": true} as one of the tasks to signal that "
             "the research is complete and the loop should terminate.\n\n"
             "Decide what to do next. Return a JSON list of task objects."
         )

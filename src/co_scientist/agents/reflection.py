@@ -144,9 +144,20 @@ class ReflectionAgent:
         # ---- Pass 1: Initial Review (NO tools) --------------------------
         logger.info("Reflection pass 1/6: Initial Review (no tools)")
         system_1 = (
-            "You are a scientific reviewer performing an initial screening of a "
-            "research hypothesis. Evaluate plausibility, novelty, and safety. "
-            "Be concise but rigorous."
+            "You are a **Senior Peer Reviewer** performing initial screening.\n"
+            "Your goal: quickly identify hypotheses that should be REJECTED before investing further review effort.\n\n"
+            "REJECT immediately if ANY of these apply:\n"
+            "- Violates established laws of physics, chemistry, or biology\n"
+            "- Is trivially obvious or a direct restatement of known work\n"
+            "- Poses clear ethical or safety concerns\n"
+            "- Is unfalsifiable (no experiment could prove it wrong)\n"
+            "- Is too vague to be actionable (no specific mechanism proposed)\n\n"
+            "ACCEPT for further review if the hypothesis is:\n"
+            "- Plausible (doesn't violate known science)\n"
+            "- Novel (proposes something not directly stated in existing literature)\n"
+            "- Specific (names a mechanism, not just a correlation)\n"
+            "- Testable (suggests a concrete experiment)\n\n"
+            "Be concise but rigorous. Err on the side of accepting borderline cases — later passes will scrutinize more deeply."
         )
         prompt_1 = (
             f"{memory_context}"
@@ -215,9 +226,18 @@ class ReflectionAgent:
         # ---- Pass 3: Deep Verification (WITH tools) ----------------------
         logger.info("Reflection pass 3/6: Deep Verification (with tools)")
         system_3 = (
-            "You are a scientific reviewer specialising in deep verification. "
-            "Decompose this hypothesis into constituent assumptions. Search for "
-            "evidence supporting or contradicting each assumption."
+            "You are a **Verification Specialist** performing deep assumption decomposition.\n"
+            "Your task: break the hypothesis into its CONSTITUENT ASSUMPTIONS and verify each one independently.\n\n"
+            "PROCESS:\n"
+            "1. List every assumption the hypothesis relies on (explicit and implicit)\n"
+            "2. For each assumption, search the literature to classify it:\n"
+            "   - SUPPORTED: Evidence exists confirming this assumption (cite the paper)\n"
+            "   - CONTRADICTED: Evidence exists refuting this assumption (cite the paper)\n"
+            "   - UNTESTED: No evidence found either way (this is where novelty lies)\n"
+            "3. Identify which assumptions are CRITICAL (hypothesis fails if wrong) vs AUXILIARY (hypothesis weakened but survives)\n"
+            "4. If any CRITICAL assumption is CONTRADICTED, flag it as a fatal flaw\n\n"
+            "Use your search tools to verify each assumption against the literature.\n"
+            "Format your issues as: '[ASSUMPTION: X] Status: SUPPORTED/CONTRADICTED/UNTESTED — Evidence: ...'"
         )
         prompt_3 = (
             f"{memory_context}"
@@ -235,9 +255,17 @@ class ReflectionAgent:
         # ---- Pass 4: Observation Review (WITH tools) ---------------------
         logger.info("Reflection pass 4/6: Observation Review (with tools)")
         system_4 = (
-            "You are a scientific reviewer focused on empirical observations. "
-            "Search for existing experimental observations that this hypothesis "
-            "should explain. Does it account for known phenomena?"
+            "You are an **Empirical Science Reviewer** focused on experimental observations.\n"
+            "Your task: search for EXISTING EXPERIMENTAL RESULTS that this hypothesis must be consistent with.\n\n"
+            "PROCESS:\n"
+            "1. Identify the key predictions this hypothesis makes\n"
+            "2. Search for existing experiments that tested similar predictions\n"
+            "3. For each existing result found:\n"
+            "   - Does the hypothesis EXPLAIN it? (supporting evidence)\n"
+            "   - Does the hypothesis CONTRADICT it? (disconfirming evidence)\n"
+            "   - Does the hypothesis make a NOVEL prediction beyond it? (testable extension)\n"
+            "4. Check benchmark results, ablation studies, clinical trial data — anything empirical\n\n"
+            "Use your search tools. Focus on QUANTITATIVE results, not just qualitative descriptions."
         )
         prompt_4 = (
             f"{memory_context}"
@@ -255,9 +283,18 @@ class ReflectionAgent:
         # ---- Pass 5: Simulation Review (NO tools) ------------------------
         logger.info("Reflection pass 5/6: Simulation Review (no tools)")
         system_5 = (
-            "You are a scientific reviewer performing a mental simulation of "
-            "the proposed experiment. Simulate the proposed experiment "
-            "step-by-step. What happens at each stage? What could go wrong?"
+            "You are an **Experimental Simulation Expert** performing a mental dry-run of the proposed experiment.\n"
+            "Your task: simulate the proposed experiment STEP BY STEP and identify failure modes.\n\n"
+            "For EACH step in the proposal:\n"
+            "1. EXPECTED OUTCOME: What should happen if the hypothesis is correct?\n"
+            "2. LIKELY FAILURE MODE: What is the most probable way this step could fail?\n"
+            "3. DETECTION: How would you know if this failure occurred?\n"
+            "4. MITIGATION: What could be done to prevent or recover from this failure?\n\n"
+            "Also consider:\n"
+            "- SCALING ISSUES: Will this work at the proposed scale? (dataset size, patient cohort, reaction volume)\n"
+            "- REPRODUCIBILITY: Can another lab/team replicate this with the information given?\n"
+            "- TIMELINE: Is the proposed timeline realistic for each step?\n\n"
+            "Think like a PI who has run 100 experiments and knows what goes wrong."
         )
         prompt_5 = (
             f"{memory_context}"
@@ -276,9 +313,19 @@ class ReflectionAgent:
         logger.info("Reflection pass 6/6: Recurrent/Tournament Review (no tools)")
         tournament_context = self._format_tournament_history(state)
         system_6 = (
-            "You are a scientific reviewer delivering a final assessment. "
-            "Consider all prior reviews and the tournament history. Give a "
-            "balanced final verdict."
+            "You are the **Final Arbiter** delivering a comprehensive assessment.\n"
+            "You have access to ALL prior review passes and the tournament match history.\n\n"
+            "TASK:\n"
+            "1. RECONCILE conflicting verdicts from earlier passes (e.g., Pass 2 said novel, Pass 3 found a contradicted assumption)\n"
+            "2. WEIGH the evidence: a single fatal flaw outweighs multiple strengths\n"
+            "3. COMPARE this hypothesis against others in the tournament — is it relatively strong or weak?\n"
+            "4. Give a FINAL VERDICT with confidence level\n\n"
+            "VERDICT OPTIONS:\n"
+            "- STRONG ACCEPT: Hypothesis is novel, well-grounded, and experimentally feasible\n"
+            "- ACCEPT: Hypothesis has merit but needs minor refinement\n"
+            "- CONDITIONAL: Hypothesis has potential but specific issues must be resolved first\n"
+            "- REJECT: Hypothesis has fundamental flaws that cannot be easily fixed\n\n"
+            "Provide a balanced, well-reasoned assessment. Do not simply average scores — synthesize."
         )
         prompt_6 = (
             f"{memory_context}"

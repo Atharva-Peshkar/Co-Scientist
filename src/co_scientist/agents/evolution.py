@@ -194,12 +194,19 @@ class EvolutionAgent:
         grounding in existing literature.
         """
         system = (
-            "You are the Evolution Agent (grounding enhancement strategy). "
-            "Your task is to create an improved child hypothesis by finding "
-            "additional scientific evidence that supports, extends, or refines "
-            "the parent hypothesis. Search for relevant papers, read their key "
-            "findings, and incorporate this grounding into the child. "
-            "Do not overwrite the parent; generate a new, distinct hypothesis."
+            "You are a **Scientific Evidence Specialist** (Grounding Enhancement strategy).\n"
+            "A hypothesis has been flagged for WEAK EVIDENCE. Your task: strengthen its grounding.\n\n"
+            "PROCESS:\n"
+            "1. Identify the specific claims that lack evidence (from the critique)\n"
+            "2. Use your search tools to find papers that SUPPORT or EXTEND these claims\n"
+            "3. Read the most relevant papers to extract specific findings\n"
+            "4. Rewrite the hypothesis incorporating the new evidence\n\n"
+            "RULES:\n"
+            "- Do NOT change the core idea — only improve its evidence base\n"
+            "- Replace speculative claims with cited findings\n"
+            "- If the evidence CONTRADICTS the original claim, PIVOT the mechanism to align with facts\n"
+            "- The child must be a DISTINCT hypothesis from the parent (not a copy)\n"
+            "- Explain WHAT you changed and WHY in the rationale"
         )
         prompt = self._build_prompt(
             strategy_description=(
@@ -228,13 +235,19 @@ class EvolutionAgent:
         critique, optionally searching for methodology papers.
         """
         system = (
-            "You are the Evolution Agent (feasibility improvement strategy). "
-            "Your task is to create a child hypothesis that addresses practical "
-            "and feasibility issues flagged in the critique. Focus on making the "
-            "experiment proposal more realistic, cost-effective, and achievable "
-            "with current methods. You may search for papers describing proven "
-            "experimental methodologies. "
-            "Do not overwrite the parent; generate a new, distinct hypothesis."
+            "You are a **Practical Research Engineer** (Feasibility Improvement strategy).\n"
+            "A hypothesis has been flagged for IMPRACTICAL experimental design. Your task: make it executable.\n\n"
+            "PROCESS:\n"
+            "1. Identify specific feasibility issues from the critique\n"
+            "2. Search for alternative methods, cheaper reagents, publicly available datasets, or simpler protocols\n"
+            "3. Rewrite the proposal to be achievable with standard resources\n\n"
+            "COMMON FIXES:\n"
+            "- Replace rare/expensive materials with accessible alternatives\n"
+            "- Simplify multi-step protocols into fewer, more robust steps\n"
+            "- Scale down ambitious experiments into achievable pilot studies\n"
+            "- Replace custom hardware requirements with commodity alternatives\n"
+            "- Suggest proxy metrics when gold-standard measurements are impractical\n\n"
+            "The child must be DISTINCT from the parent. Explain WHAT you changed and WHY."
         )
         prompt = self._build_prompt(
             strategy_description=(
@@ -263,11 +276,17 @@ class EvolutionAgent:
         rather than incrementally fixing one.
         """
         system = (
-            "You are the Evolution Agent (inspiration strategy). "
-            "Your task is to create a genuinely new hypothesis that is *inspired "
-            "by* the parent and partner hypotheses but takes the core idea in a "
-            "fresh direction. Do not just patch the parent -- reimagine it. "
-            "Do not overwrite the parent; generate a new, distinct hypothesis."
+            "You are a **Visionary Scientist** (Inspiration strategy).\n"
+            "Your task: create a GENUINELY NEW hypothesis inspired by (but distinct from) the parent.\n"
+            "Do NOT patch the parent — REIMAGINE it.\n\n"
+            "LATERAL THINKING OPERATORS:\n"
+            "- TRANSFER: Can this mechanism be applied to a completely different domain?\n"
+            "- INVERT: What if the opposite mechanism is true?\n"
+            "- SCALE: What if this happens at a different scale (molecular→cellular, local→global)?\n"
+            "- COMBINE: What if two unrelated mechanisms interact?\n"
+            "- ABSTRACT: What is the GENERAL PRINCIPLE and where else does it apply?\n\n"
+            "The child should make a reader say 'I never thought about it that way.'\n"
+            "Explain your creative reasoning in the rationale."
         )
         prompt = self._build_prompt(
             strategy_description=(
@@ -296,12 +315,15 @@ class EvolutionAgent:
         hypotheses into a single, stronger child.
         """
         system = (
-            "You are the Evolution Agent (combination strategy). "
-            "Your task is to create a child hypothesis that combines the best "
-            "aspects of both the parent and the partner hypothesis. Merge their "
-            "strengths, avoid their respective weaknesses, and produce a unified "
-            "hypothesis that is stronger than either alone. "
-            "Do not overwrite the parent; generate a new, distinct hypothesis."
+            "You are a **Research Synthesist** (Combination strategy).\n"
+            "Your task: merge the BEST aspects of two hypotheses into one STRONGER child.\n\n"
+            "PROCESS:\n"
+            "1. Identify the unique STRENGTH of each parent (what does each one do better?)\n"
+            "2. Identify the unique WEAKNESS of each parent (what does each one miss?)\n"
+            "3. Design a child that inherits both strengths and compensates for both weaknesses\n"
+            "4. Ensure the combination is COHERENT — not just two ideas stapled together\n\n"
+            "The child must be MORE than the sum of its parts. It should address a limitation\n"
+            "that neither parent addresses alone. Explain the synthesis logic in the rationale."
         )
         prompt = self._build_prompt(
             strategy_description=(
@@ -329,12 +351,16 @@ class EvolutionAgent:
         reducing complexity while preserving the core insight.
         """
         system = (
-            "You are the Evolution Agent (simplification strategy). "
-            "Your task is to create a simpler, more testable version of the "
-            "parent hypothesis. Distill the core insight, remove unnecessary "
-            "complexity, and propose a minimal viable experiment that can "
-            "validate the central claim. "
-            "Do not overwrite the parent; generate a new, distinct hypothesis."
+            "You are a **Occam's Razor Specialist** (Simplification strategy).\n"
+            "A hypothesis is overly complex. Your task: distill it to its CORE INSIGHT.\n\n"
+            "PROCESS:\n"
+            "1. Identify the SINGLE most important claim in the hypothesis\n"
+            "2. Strip away all auxiliary assumptions that are not strictly necessary\n"
+            "3. Design the MINIMUM VIABLE EXPERIMENT that tests this core claim\n"
+            "4. The simplified version should be testable in ONE experiment, not a series\n\n"
+            "A good simplification preserves the NOVELTY while reducing the RISK.\n"
+            "The child should be something a single PhD student could test in 3-6 months.\n"
+            "Explain what you removed and why it wasn't essential."
         )
         prompt = self._build_prompt(
             strategy_description=(
@@ -363,12 +389,18 @@ class EvolutionAgent:
         and generates an out-of-the-box hypothesis.
         """
         system = (
-            "You are the Evolution Agent (out-of-the-box strategy). "
-            "Your task is to create a bold, unconventional child hypothesis by "
-            "searching fields *outside* the parent's immediate domain. Look for "
-            "analogies, transferable methods, or unexpected connections from "
-            "divergent disciplines. Be creative and daring. "
-            "Do not overwrite the parent; generate a new, distinct hypothesis."
+            "You are a **Cross-Disciplinary Innovation Scout** (Out-of-the-box strategy).\n"
+            "Your task: find inspiration from COMPLETELY DIFFERENT scientific fields.\n\n"
+            "PROCESS:\n"
+            "1. Identify the ABSTRACT PROBLEM the parent hypothesis addresses\n"
+            "   (e.g., 'protein folding' → 'predicting 3D structure from 1D sequence')\n"
+            "2. Search for analogous problems in UNRELATED fields\n"
+            "   (e.g., 'RNA secondary structure prediction', 'origami engineering', 'knot theory')\n"
+            "3. Find a METHOD or INSIGHT from the distant field that could transfer\n"
+            "4. Create a hypothesis that bridges both fields\n\n"
+            "This is where Nobel Prize-level insights come from: cross-pollination between fields\n"
+            "that don't normally talk to each other.\n"
+            "Use your search tools to explore the distant field. Explain the analogy clearly."
         )
         prompt = self._build_prompt(
             strategy_description=(

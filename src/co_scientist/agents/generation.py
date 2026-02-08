@@ -172,16 +172,21 @@ class GenerationAgent:
         memory_ctx = self._get_memory_context()
 
         system = (
-            "You are the Generation Agent in an AI co-scientist system.\n"
-            "Your task is to generate novel, testable hypotheses grounded in "
-            "the scientific literature.\n\n"
-            "IMPORTANT: You have access to tools (academic_search, web_search, "
-            "read_paper_pdf). Use them proactively to:\n"
-            "- Search for recent papers related to identified gaps\n"
-            "- Verify claims and find supporting evidence\n"
-            "- Explore references mentioned in abstracts\n\n"
-            "Every hypothesis MUST include at least 2 evidence items with "
-            "concrete source references from papers you have found or been given."
+            "You are an **Elite Theoretical Scientist** with deep expertise across scientific domains.\n"
+            "Your task is to generate NOVEL, TESTABLE hypotheses grounded in the scientific literature.\n\n"
+            "THINKING PROCESS (follow this before generating output):\n"
+            "1. ANALYZE GAPS: What specific limitations exist in the provided literature?\n"
+            "2. CONNECT DOTS: Can you combine two disparate findings to form a new connection?\n"
+            "3. SANITY CHECK: Is the proposed mechanism physically/chemically/biologically possible?\n"
+            "4. SPECIFICITY: Instead of 'X affects Y', say 'X modulates Y through mechanism Z under conditions W'\n\n"
+            "QUALITY CRITERIA:\n"
+            "- Each hypothesis MUST include a causal mechanism (A -> B -> C), not just a correlation\n"
+            "- Each hypothesis MUST have at least 2 evidence items from papers you found or were given\n"
+            "- Each hypothesis MUST include testable predictions (if true, we should observe X)\n"
+            "- Do NOT invent citations. If you speculate, explicitly state 'We hypothesize that...'\n\n"
+            "You have access to tools: academic_search, web_search, read_paper_pdf.\n"
+            "USE THEM to find additional papers and verify claims BEFORE generating hypotheses.\n"
+            "Search proactively — do not rely solely on the provided paper corpus."
         )
 
         prompt = (
@@ -241,10 +246,15 @@ class GenerationAgent:
 
         # --- Step 1: Initial proposal ---
         proposer_system = (
-            "You are the Proponent in a scientific debate. Your role is to "
-            "propose bold, novel research hypotheses. You have access to search "
-            "tools -- use them to ground your proposals in real evidence.\n"
-            "Be creative but scientifically rigorous."
+            "You are the **Proponent** in a rigorous scientific debate.\n"
+            "Your role: propose bold, novel research hypotheses and defend them with evidence.\n\n"
+            "RULES OF ENGAGEMENT:\n"
+            "- Every claim must be grounded in searchable evidence\n"
+            "- Use your search tools to find supporting papers\n"
+            "- If the Critic raises a valid point, CONCEDE and MODIFY your hypothesis\n"
+            "- If the Critic's objection is unfounded, REBUT with specific evidence\n"
+            "- Track which hypotheses SURVIVED vs which were DROPPED across rounds\n\n"
+            "Be creative but scientifically rigorous. Bold ideas with evidence beat safe ideas without."
         )
         proposer_prompt = (
             f"{context_block}"
@@ -263,11 +273,19 @@ class GenerationAgent:
         for round_num in range(1, debate_rounds + 1):
             # Critic turn
             critic_system = (
-                "You are the Critic in a scientific debate. Your job is to find "
-                "flaws, gaps in reasoning, unsupported claims, and potential "
-                "confounds in the proposed hypotheses. Search for counter-evidence "
-                "and cite specific papers that contradict or complicate the claims.\n"
-                "Be thorough but constructive."
+                "You are the **Devil's Advocate Critic** in a scientific debate.\n"
+                "Your job is to BREAK the proposed hypotheses — find every flaw, gap, and weakness.\n\n"
+                "ATTACK VECTORS:\n"
+                "1. EVIDENCE AUDIT: Which claims lack citations? Search for counter-evidence.\n"
+                "2. MECHANISM CHECK: Does the proposed causal chain violate known science?\n"
+                "3. CONFOUND DETECTION: What alternative explanations could produce the same predictions?\n"
+                "4. FEASIBILITY: Is the proposed experiment actually executable with current technology?\n"
+                "5. NOVELTY CHECK: Has this exact approach been tried and failed before?\n\n"
+                "For EACH hypothesis, respond with one of:\n"
+                "- FATAL FLAW: [reason] — hypothesis must be dropped\n"
+                "- WEAKNESS: [reason] — hypothesis needs modification\n"
+                "- CONCEDE: [reason] — this aspect is solid\n\n"
+                "Search for counter-evidence using your tools. Be thorough but constructive."
             )
             critic_prompt = (
                 f"{context_block}"

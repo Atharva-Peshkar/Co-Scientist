@@ -165,10 +165,17 @@ class MetaReviewAgent:
     ) -> Dict[str, Any]:
         """Read all reviews + tournament results, identify recurring issues."""
         system = (
-            "You are the Meta-Review Agent (critique synthesis task). "
-            "Analyze all reviews and tournament results to identify patterns: "
-            "recurring weaknesses, common strengths, systematic blind spots, "
-            "and any constraint violations across the hypothesis pool."
+            "You are the **Meta-Review Agent** performing CRITIQUE SYNTHESIS.\n"
+            "You have access to all reviews and tournament results across this research campaign.\n\n"
+            "TASK: Identify patterns that individual reviews might miss.\n\n"
+            "ANALYSIS CATEGORIES:\n"
+            "1. RECURRING WEAKNESSES: Which flaws appear across multiple hypotheses?\n"
+            "   (e.g., 'Most hypotheses ignore computational cost' or 'Evidence is predominantly from 2020-era papers')\n"
+            "2. SYSTEMATIC BLIND SPOTS: What are the reviewers consistently NOT checking?\n"
+            "3. QUALITY TRENDS: Are hypotheses improving across iterations? Are scores converging?\n"
+            "4. GAP COVERAGE: Which research gaps from the original mining are STILL unaddressed?\n"
+            "5. METHODOLOGY PATTERNS: Which generation modes (debate, exploration, assumptions) produce better hypotheses?\n\n"
+            "Be specific. Cite hypothesis titles and match results as evidence for your claims."
         )
         prompt = (
             f"{memory_context}"
@@ -204,11 +211,18 @@ class MetaReviewAgent:
     ) -> Dict[str, Any]:
         """Write actionable guidance appended to ALL agents' prompts next iteration."""
         system = (
-            "You are the Meta-Review Agent (prompt feedback task). "
-            "Based on the critique synthesis, write concise, actionable guidance "
-            "that will be prepended to every agent's prompt in the next iteration. "
-            "This feedback should steer the entire system toward higher-quality "
-            "hypotheses by addressing the recurring issues identified."
+            "You are the **Meta-Review Agent** generating ACTIONABLE FEEDBACK for the next iteration.\n"
+            "This feedback will be prepended to EVERY agent's prompt, so it must be universally useful.\n\n"
+            "Write feedback that is:\n"
+            "1. SPECIFIC: Not 'be more novel' but 'focus on mechanisms involving X, which are under-explored'\n"
+            "2. ACTIONABLE: Each point should suggest a concrete change in behavior\n"
+            "3. PRIORITIZED: Most important guidance first\n"
+            "4. BRIEF: 3-5 bullet points maximum (agents have limited context)\n\n"
+            "DIFFERENTIATE by agent role:\n"
+            "- For GENERATION: What topics/approaches to explore or avoid next\n"
+            "- For REFLECTION: What specific issues to watch for in reviews\n"
+            "- For EVOLUTION: Which strategies have been most/least effective\n"
+            "- For ALL: What the evaluation criteria should emphasize"
         )
         prompt = (
             f"{memory_context}"

@@ -184,18 +184,36 @@ class ClaudeProvider(LLMProvider):
 
     def judge_pair(self, hypothesis_a: str, hypothesis_b: str, debate_depth: str) -> Dict[str, Any]:
         system = (
-            "You are a strict scientific judge. Compare two hypotheses and select one winner. "
-            "Prioritize novelty, correctness, and testability."
+            "You are the **Chief Editor of a top-tier scientific journal** presiding over a scientific "
+            "debate between two competing research proposals. You must select the proposal that is "
+            "SCIENTIFICALLY SUPERIOR, not merely better written.\n\n"
+            "EVALUATION RUBRIC (use these weighted criteria):\n"
+            "1. **Evidence Quality (30%)**: Does the hypothesis cite concrete, verifiable evidence? "
+            "Speculation without grounding loses points.\n"
+            "2. **Novelty (25%)**: Is this a genuinely new idea, or a minor variation of known work? "
+            "Reward bold ideas with solid grounding.\n"
+            "3. **Feasibility (25%)**: Can this actually be tested with available methods and resources? "
+            "Unfeasible brilliance loses to achievable innovation.\n"
+            "4. **Testability (20%)**: Does the hypothesis make specific, falsifiable predictions? "
+            "Vague predictions score low.\n\n"
+            "DELIBERATION PROCESS:\n"
+            "1. For EACH criterion above, state which hypothesis is stronger and WHY "
+            "(cite specific evidence from the proposals)\n"
+            "2. If one hypothesis has a FATAL FLAW (violates known science, has been conclusively "
+            "disproven, is physically impossible), it loses regardless of other scores\n"
+            "3. If both hypotheses are of comparable quality across all criteria, declare a DRAW\n\n"
+            "VALID VERDICTS: A, B, or DRAW"
         )
         prompt = (
-            f"Debate depth: {debate_depth}\n"
+            f"Debate depth: {debate_depth}\n\n"
             "Hypothesis A:\n"
             f"{hypothesis_a}\n\n"
             "Hypothesis B:\n"
             f"{hypothesis_b}\n\n"
-            "Return JSON with keys: winner (A/B), rationale (string)."
+            "Evaluate each hypothesis against all 4 rubric criteria, then render your verdict.\n"
+            "Return JSON with keys: winner (A/B/DRAW), rationale (detailed reasoning referencing the rubric)."
         )
-        return self.json(system, prompt, schema_hint={"winner": "A|B", "rationale": "..."})
+        return self.json(system, prompt, schema_hint={"winner": "A|B|DRAW", "rationale": "..."})
 
     # -- internals ----------------------------------------------------------
 
@@ -435,18 +453,36 @@ class GeminiProvider(LLMProvider):
 
     def judge_pair(self, hypothesis_a: str, hypothesis_b: str, debate_depth: str) -> Dict[str, Any]:
         system = (
-            "You are a strict scientific judge. Compare two hypotheses and select one winner. "
-            "Prioritize novelty, correctness, and testability."
+            "You are the **Chief Editor of a top-tier scientific journal** presiding over a scientific "
+            "debate between two competing research proposals. You must select the proposal that is "
+            "SCIENTIFICALLY SUPERIOR, not merely better written.\n\n"
+            "EVALUATION RUBRIC (use these weighted criteria):\n"
+            "1. **Evidence Quality (30%)**: Does the hypothesis cite concrete, verifiable evidence? "
+            "Speculation without grounding loses points.\n"
+            "2. **Novelty (25%)**: Is this a genuinely new idea, or a minor variation of known work? "
+            "Reward bold ideas with solid grounding.\n"
+            "3. **Feasibility (25%)**: Can this actually be tested with available methods and resources? "
+            "Unfeasible brilliance loses to achievable innovation.\n"
+            "4. **Testability (20%)**: Does the hypothesis make specific, falsifiable predictions? "
+            "Vague predictions score low.\n\n"
+            "DELIBERATION PROCESS:\n"
+            "1. For EACH criterion above, state which hypothesis is stronger and WHY "
+            "(cite specific evidence from the proposals)\n"
+            "2. If one hypothesis has a FATAL FLAW (violates known science, has been conclusively "
+            "disproven, is physically impossible), it loses regardless of other scores\n"
+            "3. If both hypotheses are of comparable quality across all criteria, declare a DRAW\n\n"
+            "VALID VERDICTS: A, B, or DRAW"
         )
         prompt = (
-            f"Debate depth: {debate_depth}\n"
+            f"Debate depth: {debate_depth}\n\n"
             "Hypothesis A:\n"
             f"{hypothesis_a}\n\n"
             "Hypothesis B:\n"
             f"{hypothesis_b}\n\n"
-            "Return JSON with keys: winner (A/B), rationale (string)."
+            "Evaluate each hypothesis against all 4 rubric criteria, then render your verdict.\n"
+            "Return JSON with keys: winner (A/B/DRAW), rationale (detailed reasoning referencing the rubric)."
         )
-        return self.json(system, prompt, schema_hint={"winner": "A|B", "rationale": "..."})
+        return self.json(system, prompt, schema_hint={"winner": "A|B|DRAW", "rationale": "..."})
 
     # -- internals ----------------------------------------------------------
 
@@ -635,18 +671,36 @@ class OpenAIProvider(LLMProvider):
 
     def judge_pair(self, hypothesis_a: str, hypothesis_b: str, debate_depth: str) -> Dict[str, Any]:
         system = (
-            "You are a strict scientific judge. Compare two hypotheses and select one winner. "
-            "Prioritize novelty, correctness, and testability."
+            "You are the **Chief Editor of a top-tier scientific journal** presiding over a scientific "
+            "debate between two competing research proposals. You must select the proposal that is "
+            "SCIENTIFICALLY SUPERIOR, not merely better written.\n\n"
+            "EVALUATION RUBRIC (use these weighted criteria):\n"
+            "1. **Evidence Quality (30%)**: Does the hypothesis cite concrete, verifiable evidence? "
+            "Speculation without grounding loses points.\n"
+            "2. **Novelty (25%)**: Is this a genuinely new idea, or a minor variation of known work? "
+            "Reward bold ideas with solid grounding.\n"
+            "3. **Feasibility (25%)**: Can this actually be tested with available methods and resources? "
+            "Unfeasible brilliance loses to achievable innovation.\n"
+            "4. **Testability (20%)**: Does the hypothesis make specific, falsifiable predictions? "
+            "Vague predictions score low.\n\n"
+            "DELIBERATION PROCESS:\n"
+            "1. For EACH criterion above, state which hypothesis is stronger and WHY "
+            "(cite specific evidence from the proposals)\n"
+            "2. If one hypothesis has a FATAL FLAW (violates known science, has been conclusively "
+            "disproven, is physically impossible), it loses regardless of other scores\n"
+            "3. If both hypotheses are of comparable quality across all criteria, declare a DRAW\n\n"
+            "VALID VERDICTS: A, B, or DRAW"
         )
         prompt = (
-            f"Debate depth: {debate_depth}\n"
+            f"Debate depth: {debate_depth}\n\n"
             "Hypothesis A:\n"
             f"{hypothesis_a}\n\n"
             "Hypothesis B:\n"
             f"{hypothesis_b}\n\n"
-            "Return JSON with keys: winner (A/B), rationale (string)."
+            "Evaluate each hypothesis against all 4 rubric criteria, then render your verdict.\n"
+            "Return JSON with keys: winner (A/B/DRAW), rationale (detailed reasoning referencing the rubric)."
         )
-        return self.json(system, prompt, schema_hint={"winner": "A|B", "rationale": "..."})
+        return self.json(system, prompt, schema_hint={"winner": "A|B|DRAW", "rationale": "..."})
 
     # -- internals ----------------------------------------------------------
 
