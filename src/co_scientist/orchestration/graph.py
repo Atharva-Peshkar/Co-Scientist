@@ -31,6 +31,7 @@ from co_scientist.agents import (
     VerdictTribunalAgent,
     VisualizationAgent,
 )
+from co_scientist.agents.experiment_designer import ExperimentDesigner
 from co_scientist.agents.ranking import conservative_score
 from co_scientist.analysis import StatisticsEngine, ThompsonScheduler, VerdictEngine
 from co_scientist.config import Settings

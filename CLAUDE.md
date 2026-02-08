@@ -2,25 +2,34 @@
 
 ## What This Is
 
-An AI co-scientist where **LLMs (Claude and/or Gemini) do ALL the intellectual work**: searching literature, generating hypotheses, debating ideas, reviewing for correctness, ranking by quality, evolving better ideas, running experiments, analyzing results with real statistics, and writing publication-ready papers. Inspired by Google's paper (arXiv:2502.18864v1) but with significant improvements.
+An AI co-scientist where **LLMs (Claude, Gemini, and/or OpenAI) do ALL the intellectual work**: searching literature, generating hypotheses, debating ideas, reviewing for correctness, ranking by quality, evolving better ideas, running experiments, analyzing results with real statistics, and writing publication-ready papers. Inspired by Google's paper (arXiv:2502.18864v1) but with significant improvements.
 
 Each "agent" is an LLM given a specialized system prompt + tools (web search, academic search, PDF reader). The LLM decides what to search, what to read, and what to write.
 
 **What makes this different from the Google paper:**
-- TrueSkill (from Halo 2) replaces Elo for hypothesis ranking
+- TrueSkill (from Halo 2) replaces Elo for hypothesis ranking with draw support and smart matchmaking
+- Novelty Gap Scoring (Devil's Advocate) prevents TrueSkill bias toward "safe" ideas
+- Negative Knowledge extraction: reflection agents search for failed approaches and store known_failures
+- Cross-Pollination: supervisor abstracts problem structure and searches unrelated fields for bridging hypotheses
+- Expert-in-the-Loop: 3 API endpoints for feedback, hypothesis injection, and goal refinement mid-run
+- Research Plan Configuration: supervisor LLM parses goal into structured domain/criteria/constraints/anti-goals
+- Smart Evolution: strategy selected by weakness analysis from reviews, not round-robin
+- Experiment Designer (PI Agent): produces 10-section research protocol documents, domain-adaptive
+- Review Committee: 3-model parallel review board (Safety/Logic/Clarity) with veto logic
 - Thompson Sampling (from ad optimization) for adaptive experiment scheduling
 - Adversarial verdict tribunal instead of single-call analysis
 - Cascading verification protocol (inspired by clinical trial phases)
 - Conformal prediction for distribution-free coverage guarantees
 - Multi-pass paper writing with TrueSkill-ranked section selection
+- 30+ world-class prompts with CoT, expert personas, rubrics, and anti-hallucination guards
 
 ## Tech Stack
 
 - **Backend:** Python, FastAPI, LangGraph, Pydantic
 - **Frontend:** React, Vite, Tailwind CSS
-- **LLMs:** Anthropic Claude (tool_use) + Google Gemini (native Google Search)
+- **LLMs:** Anthropic Claude (tool_use) + Google Gemini (native Google Search) + OpenAI GPT-4o (function calling)
 - **GPU:** Lambda Labs (attach-only, SSH execution)
-- **Hypothesis Ranking:** Microsoft TrueSkill (replaces Elo)
+- **Hypothesis Ranking:** Microsoft TrueSkill (replaces Elo) + Novelty Gap Scoring
 - **Experiment Scheduling:** Thompson Sampling (multi-armed bandit)
 - **Statistics:** scipy, conformal prediction, bootstrap CI
 - **Visualization:** matplotlib, seaborn (publication-quality figures)
@@ -32,7 +41,7 @@ Each "agent" is an LLM given a specialized system prompt + tools (web search, ac
 src/co_scientist/
 ├── llm/
 │   ├── client.py              # Legacy ClaudeClient (still used by some agents)
-│   └── providers.py           # LLMProvider ABC + ClaudeProvider + GeminiProvider
+│   └── providers.py           # LLMProvider ABC + ClaudeProvider + GeminiProvider + OpenAIProvider
 ├── tools/
 │   ├── web_search.py          # DuckDuckGo (free, no API key)
 │   ├── academic_search.py     # Semantic Scholar + arXiv + OpenAlex unified search
@@ -44,13 +53,15 @@ src/co_scientist/
 │   └── context_memory.py      # Shared memory: meta-review feedback → all agent prompts
 ├── agents/
 │   ├── generation.py          # 4 modes: lit_exploration, debate, assumptions, expansion
-│   ├── reflection.py          # 6 sequential passes, passes 2-4 with search tools
-│   ├── ranking.py             # TrueSkill tournament + smart matchmaking + draw support
+│   ├── reflection.py          # 6 sequential passes, passes 2-4 with search tools + negative knowledge
+│   ├── ranking.py             # TrueSkill tournament + smart matchmaking + draw support + richer debate context
 │   ├── proximity.py           # TF-IDF cosine similarity graph
-│   ├── evolution.py           # 6 strategies: grounding, feasibility, combo, simplify, etc.
+│   ├── novelty.py             # Devil's Advocate: novelty gap scoring + composite quality-novelty blend
+│   ├── evolution.py           # 6 strategies: grounding, feasibility, combo, simplify, etc. + smart selection
 │   ├── meta_review.py         # 4 tasks: critique, feedback, overview, contacts
-│   ├── supervisor.py          # LLM-driven dynamic orchestration (replaces fixed pipeline)
-│   ├── experiment_designer.py # Experiment design: variables, controls, power analysis, ablation plans
+│   ├── supervisor.py          # LLM-driven dynamic orchestration + research plan parsing + expert-in-the-loop + cross-pollination
+│   ├── experiment_designer.py # PI Agent: 10-section research protocols + ExperimentDesignerAgent (structured designs)
+│   ├── review_committee.py    # 3-model parallel review board: Safety (Gemini) + Logic (OpenAI/Claude) + Clarity (Claude)
 │   ├── coding.py              # Agentic code gen with tool access + self-debugging loop
 │   ├── lab_manager.py         # Adaptive execution: pilot → debug → scale-up
 │   ├── verdict_tribunal.py    # Adversarial verdict: prosecution vs defense vs judge panel
@@ -82,7 +93,7 @@ src/co_scientist/
 │   ├── ssh_executor.py        # Paramiko SSH + SFTP
 │   └── cleanup.py             # Instance cleanup
 ├── api/
-│   └── server.py              # FastAPI REST + WebSocket
+│   └── server.py              # FastAPI REST + WebSocket + expert-in-the-loop endpoints
 └── cli/
     └── main.py                # Typer CLI
 ```
@@ -91,17 +102,23 @@ src/co_scientist/
 
 ```
 User Goal
-  → [ingest]                    # Seed & Expand + keyword search (co-founder owns)
-  → [mine_gaps]                 # LLM identifies research gaps (co-founder owns)
-  → [supervisor_loop]           # LLM-driven iterative refinement (co-founder owns)
-  ─────────────────────────────── WE OWN EVERYTHING BELOW ───────────────────────────────
-  → [experiment_design]         # NEW: proper experimental design with controls + power analysis
-  → [adaptive_execute]          # UPGRADED: Thompson Sampling scheduling + pilot → debug → scale
-  → [statistical_analysis]      # NEW: real statistics, conformal prediction, cross-hypothesis meta-analysis
-  → [verdict_tribunal]          # UPGRADED: adversarial prosecution/defense/judge panel
-  → [visualization]             # NEW: auto-generated publication-quality figures
-  → [multi_pass_paper]          # UPGRADED: outline → draft → peer review → revise → polish
-  → [reproducibility_package]   # NEW: Docker + scripts + expected results
+  → [ingest]                    # Seed & Expand + keyword search
+  → [mine_gaps]                 # LLM identifies research gaps
+  → [supervisor_loop]           # LLM-driven iterative refinement with:
+  │                             #   - Research plan parsing (goal → domain/criteria/constraints/anti-goals)
+  │                             #   - Expert-in-the-loop polling (feedback, hypothesis injection, goal refinement)
+  │                             #   - Novelty gap scoring (Devil's Advocate composite scores)
+  │                             #   - Cross-pollination (structural abstraction → adjacent field search)
+  │                             #   - Smart evolution (strategy by weakness analysis)
+  │                             #   - Negative knowledge (reflection searches for failed approaches)
+  ─────────────────────────────── POST-SUPERVISOR PIPELINE ───────────────────────────────
+  → [experiment_design]         # PI Agent drafts 10-section protocol + Review Committee gates (max 2 revisions)
+  → [adaptive_execute]          # Thompson Sampling scheduling + pilot → debug → scale
+  → [statistical_analysis]      # Real statistics, conformal prediction, cross-hypothesis meta-analysis
+  → [verdict_tribunal]          # Adversarial prosecution/defense/judge panel
+  → [visualization]             # Auto-generated publication-quality figures
+  → [multi_pass_paper]          # Outline → draft → peer review → revise → polish
+  → [reproducibility_package]   # Docker + scripts + expected results
   → [compile_pdf]
   → Done
 ```
@@ -110,209 +127,209 @@ User Goal
 
 ## Signature Innovations (the "sexy" stuff)
 
-### 1. Thompson Sampling for Experiment Scheduling
+### 1. TrueSkill Tournament with Smart Matchmaking
 
-**Analogy:** TrueSkill is to hypothesis ranking as Thompson Sampling is to experiment scheduling.
+**Replaces Elo.** TrueSkill (from Halo 2) models each hypothesis as a Gaussian (mu, sigma):
+- mu (quality estimate): higher = better hypothesis
+- sigma (uncertainty): lower = more confident in the rating
+- **Draw support:** scientific debates often end in "both are valid" -- TrueSkill handles this natively
+- **Conservative ranking:** mu - 3*sigma penalizes uncertainty, so untested hypotheses don't float to the top
+- **Smart matchmaking:** picks the most informative pair to debate next (high sigma, similar mu)
 
-TrueSkill (from Halo 2) solved "which hypothesis is best?" by modeling each as a Gaussian (μ, σ) and running informative matches. We apply the same philosophy to compute allocation: **which hypothesis should get the next GPU-hour?**
+The TournamentMatch model records TrueSkill deltas (mu_delta_a, mu_delta_b, sigma_a_after, sigma_b_after) alongside legacy Elo deltas for backwards compatibility.
 
-Each hypothesis is a slot machine arm with unknown reward. We model the expected "scientific value" of running an experiment on hypothesis H as a Beta distribution Beta(α, β):
-- α = prior successes (reflection score, novelty, evidence strength)
-- β = prior failures (critique severity, feasibility issues)
-
-Each scheduling round:
-1. Sample θ_i ~ Beta(α_i, β_i) for each hypothesis
-2. Pick the hypothesis with highest θ_i
-3. Run the next experiment phase for that hypothesis
-4. Update α_i, β_i based on the result
-
-**Why this is better than "run all top-K equally":**
-- Promising hypotheses naturally get more compute
-- Weak hypotheses get killed early (after Phase I/II screening)
-- Exploration/exploitation is mathematically optimal
-- Compute budget is respected — you get the best science per GPU-hour
+**Richer debate context:** `judge_pair()` now sends critique, evidence items, known_failures, TrueSkill ratings, and novelty_distance to the judge -- not just title and description.
 
 ```python
-class ThompsonScheduler:
-    """Multi-armed bandit for experiment scheduling."""
-
-    def __init__(self):
-        self.arms: Dict[str, BetaArm] = {}  # hypothesis_id → Beta(α, β)
-
-    def select_next(self) -> str:
-        """Sample from each arm's posterior, return the winner."""
-        samples = {hid: np.random.beta(arm.alpha, arm.beta)
-                   for hid, arm in self.arms.items() if not arm.terminated}
-        return max(samples, key=samples.get)
-
-    def update(self, hypothesis_id: str, reward: float):
-        """Update posterior after observing experiment result."""
-        arm = self.arms[hypothesis_id]
-        arm.alpha += reward        # success signal
-        arm.beta += (1 - reward)   # failure signal
+@staticmethod
+def _format_hypothesis_for_debate(h: Hypothesis, round_info: str) -> str:
+    """Build rich context for tournament debates."""
+    parts = [
+        round_info,
+        f"Title: {h.title}",
+        f"Description: {h.description}",
+        f"Proposal: {h.proposal}",
+        f"Scores: novelty={h.novelty_score:.2f}, testability={h.testability_score:.2f}, feasibility={h.feasibility_score:.2f}",
+        f"TrueSkill: mu={h.trueskill_mu:.1f}, sigma={h.trueskill_sigma:.2f}",
+        f"Novelty distance: {h.novelty_distance:.2f}",
+    ]
+    if h.critique:
+        parts.append(f"Critique: {h.critique[:300]}")
+    if h.evidence:
+        evidence_lines = [f"  - {e.claim} (confidence: {e.confidence:.2f})" for e in h.evidence[:3]]
+        parts.append("Evidence:\n" + "\n".join(evidence_lines))
+    if h.known_failures:
+        parts.append("Known failures: " + "; ".join(h.known_failures[:3]))
+    return "\n".join(parts)
 ```
 
-### 2. Cascading Verification Protocol (Clinical Trial Phases for CS)
+### 2. Novelty Gap Scoring (Devil's Advocate)
 
-**Analogy:** Drug development has Phase I/II/III/IV trials. Each gates the next. We do the same for hypothesis experiments.
+**The problem:** TrueSkill naturally converges on "safe" ideas that are easy to defend in debates. Genuinely novel hypotheses (high risk, high reward) get penalized because they lack the evidence base of incremental work.
 
-```
-Phase I  — SANITY CHECK (2 min, synthetic data, 1 seed)
-  "Does the code run? Does the model learn at all?"
-  Kill criteria: crash, NaN loss, 0% accuracy
-  Expected survival: ~60% of hypotheses
-
-Phase II — SIGNAL DETECTION (10 min, real data subset, 1 seed)
-  "Does it beat a trivial baseline (random, majority class)?"
-  Kill criteria: no improvement over trivial baseline
-  Expected survival: ~40% of Phase I survivors
-
-Phase III — FULL VALIDATION (30 min, full data, 3 seeds)
-  "Does it beat strong baselines with statistical significance?"
-  Kill criteria: p > 0.05 on primary metric
-  Expected survival: ~50% of Phase II survivors
-
-Phase IV — ROBUSTNESS (60 min, multiple datasets, 5 seeds, ablations)
-  "Does it generalize? Which components matter?"
-  No kill — all results reported, ablation analysis
-```
-
-**Impact:** A 5-hypothesis pipeline currently burns 5 × 45 min = 3.75 hours.
-With cascading: 5 × 2 min + 3 × 10 min + 2 × 30 min + 1 × 60 min = **2.5 hours**, but with ablations, multi-seed stats, and robustness checks that the current pipeline doesn't produce.
-
-### 3. Adversarial Verdict Tribunal
-
-**Analogy:** The adversarial legal system. Instead of one LLM saying "SUPPORTED," we run a trial.
+**The solution:** A composite score that blends quality with novelty:
 
 ```
-┌─────────────────────────────────────────────────┐
-│              VERDICT TRIBUNAL                    │
-│                                                  │
-│  PROSECUTION AGENT (argues REFUTED)              │
-│    • Searches for counter-evidence               │
-│    • Highlights failed metrics                   │
-│    • Challenges statistical validity             │
-│    • Points out implementation vs idea confusion │
-│                                                  │
-│  DEFENSE AGENT (argues SUPPORTED)                │
-│    • Highlights positive results                 │
-│    • Contextualizes failures                     │
-│    • Cites supporting literature                 │
-│    • Argues for partial support                  │
-│                                                  │
-│  JUDGE PANEL (3 independent LLMs)                │
-│    • Each reads both arguments                   │
-│    • Each votes independently: SUPPORTED/REFUTED/│
-│      PARTIAL/INCONCLUSIVE                        │
-│    • Majority vote determines verdict            │
-│    • Dissenting opinion recorded                 │
-│    • Confidence = agreement level × evidence     │
-│      strength                                    │
-└─────────────────────────────────────────────────┘
+composite = alpha * normalized_trueskill + (1 - alpha) * novelty_distance
 ```
 
-**Why this is better:**
-- Dramatically reduces false positives (prosecution catches LLM optimism bias)
-- Produces richer analysis (both sides of the argument are documented)
-- Dissenting opinions reveal nuance ("supported for small models but not large ones")
-- Multiple judges reduce individual LLM bias
-- The prosecution/defense arguments become content for the paper's Discussion section
-
-### 4. TrueSkill Tournament for Paper Section Selection
-
-**Analogy:** We already use TrueSkill to rank hypotheses. We apply the same system to rank *paper writing quality*.
-
-For each paper section (Abstract, Introduction, Related Work, etc.):
-1. Generate 3 candidate versions with different writing strategies
-2. Run pairwise TrueSkill matches between candidates (LLM judge)
-3. Select the winner (highest μ - 3σ)
-4. The losing candidates' best elements are merged into the winner
-
-This means the paper's quality is **tournament-optimized**, not single-shot.
+- `novelty_distance` = 1 - max_cosine_similarity_to_any_seed_paper (TF-IDF). Range: 0 (identical to existing work) to 1 (completely novel).
+- `alpha` is configurable (0.3 = breakthrough-seeking, 0.6 = balanced default, 0.8 = conservative/incremental)
+- **alpha decays over iterations** toward a floor (default 0.4), so early iterations favor quality (build a solid base) and later iterations favor novelty (push boundaries)
 
 ```python
-class SectionTournament:
-    """TrueSkill tournament for paper section quality."""
-
-    def run(self, section_name: str, candidates: List[str]) -> str:
-        """Generate candidates, run tournament, return winner."""
-        env = trueskill.TrueSkill(draw_probability=0.15)
-        ratings = {i: env.create_rating() for i in range(len(candidates))}
-
-        for i, j in itertools.combinations(range(len(candidates)), 2):
-            winner = self.llm.judge_pair(candidates[i], candidates[j], ...)
-            # Update TrueSkill ratings
-            ...
-
-        # Return the candidate with highest conservative score
-        best = max(ratings, key=lambda i: ratings[i].mu - 3 * ratings[i].sigma)
-        return candidates[best]
+def compute_composite_scores(hypotheses, alpha=0.6, iteration=0, max_iterations=3, alpha_floor=0.4):
+    effective_alpha = alpha - (alpha - alpha_floor) * (iteration / max_iterations)
+    for h in hypotheses:
+        normalized_ts = normalize(conservative_score(h.trueskill_mu, h.trueskill_sigma))
+        h.composite_score = effective_alpha * normalized_ts + (1 - effective_alpha) * h.novelty_distance
 ```
 
-### 5. Conformal Prediction for Distribution-Free Guarantees
+### 3. Negative Knowledge Extraction
 
-**Analogy:** Regular confidence intervals assume normality. Conformal prediction makes **zero distributional assumptions** — it works for any model, any metric, any distribution.
+**The problem:** LLMs repeatedly propose ideas that have already been tried and failed. The system has no memory of what does NOT work.
 
-Given experiment results across seeds:
+**The solution:** Reflection Pass 2 (Full Review with search tools) now explicitly searches for failed approaches:
+- Searches academic literature for papers that tried similar approaches and failed
+- Stores discovered failures in `hypothesis.known_failures` (a list of strings)
+- Known failures propagate to: evolution (avoid repeating), experiment design (discuss in limitations), ranking (richer debate context)
+
+### 4. Cross-Pollination (The Stranger)
+
+**The problem:** All hypotheses come from the same field. The system never discovers that a technique from computational biology could solve a computer vision problem.
+
+**The solution:** The supervisor runs cross-pollination after iteration 0:
+1. LLM abstracts the research problem into a domain-agnostic form (e.g., "optimizing 3D reconstruction from sparse 2D observations" becomes "inferring high-dimensional structure from low-dimensional projections")
+2. LLM identifies 3 unrelated scientific fields that solve analogous structural problems
+3. Generation agent runs in `research_expansion` mode with the cross-pollination context, producing bridging hypotheses
+
+Controlled via `CROSS_POLLINATION_ENABLED` setting (default: true).
+
+### 5. Expert-in-the-Loop
+
+Three API endpoints let the scientist interact with the running pipeline:
+
+| Endpoint | What it does |
+|----------|-------------|
+| `POST /api/run/{id}/feedback` | Inject feedback text. Appended to meta-review feedback so ALL agents see it next iteration. |
+| `POST /api/run/{id}/hypothesis` | Inject a scientist's own hypothesis. Added to the pool and participates in ranking/reflection/evolution. |
+| `POST /api/run/{id}/refine-goal` | Replace the research goal mid-run. All subsequent agent calls work toward the updated direction. |
+
+The supervisor polls for pending expert input at the start of each iteration via `get_pending_expert_input(run_id)`.
+
+### 6. Research Plan Configuration
+
+**From the paper (Section 3.2):** The system parses the research goal into a structured plan.
+
+The supervisor LLM acts as a "Chief Research Architect" and parses the goal into:
+- `domain`: Primary research domain (e.g., 'molecular_biology', 'computer_vision')
+- `evaluation_criteria`: Domain-specific criteria for evaluating hypotheses
+- `constraints`: Hard constraints (explicit from user + inferred from domain)
+- `preferences`: Soft preferences (methodology style, risk tolerance)
+- `key_terms`: Technical terms for search queries
+- `success_criteria`: What constitutes success, with domain-appropriate metrics
+- `anti_goals`: What to explicitly AVOID (common pitfalls in this domain)
+
+Stored in context memory so all agents can access it.
+
+### 7. Smart Evolution (Weakness-Driven Strategy Selection)
+
+**Before:** Strategies were assigned round-robin (grounding, feasibility, inspiration, ...).
+
+**Now:** The evolution agent analyzes each parent hypothesis's review to identify its primary weakness, then selects the strategy that addresses it:
+
+```python
+def _select_strategy(self, parent, review):
+    issues = review.full_review.issues + review.deep_verification.issues
+    if "evidence" in issues: return "grounding_enhancement"
+    if "feasib" in issues:   return "feasibility_improvement"
+    if "novelty" in issues:  return "out_of_box"
+    if "complex" in issues:  return "simplification"
+    if "narrow" in issues:   return "combination"
+    return "inspiration"  # default creative exploration
 ```
-Standard CI:  "mean ± 1.96 × std/√n"  (assumes Gaussian — often wrong)
-Conformal:    "with 95% coverage, the true value is in [a, b]"  (guaranteed, no assumptions)
+
+### 8. Experiment Designer (PI Agent) + Review Committee
+
+**PI Agent:** Produces a comprehensive 10-section research protocol document in Markdown:
+1. Abstract
+2. Introduction
+3. Related Work (citing papers from the corpus)
+4. Methods (domain-adaptive: biology/CS-ML/social science)
+5. Experimental Design (step-by-step protocol, controls, statistical analysis plan)
+6. Expected Results (what supports/refutes/is inconclusive)
+7. Limitations (including known failures from negative knowledge)
+8. Discussion
+9. Future Work
+10. References
+
+**Domain-adaptive:** detects biology vs CS/ML vs social science and adapts:
+- Biology: reagents with CAS numbers, equipment, biological assets, "Vortex for 10s at 2000rpm" not "Mix well"
+- CS/ML: exact hyperparameters, seeds, epochs, batch sizes, architecture details
+- Social Science: survey design, sampling strategy, IRB considerations
+
+**Review Committee:** 3-model parallel review board that gates the protocol:
+
+| Reviewer | Model | Focus |
+|----------|-------|-------|
+| Safety Officer | Gemini (with Google Search) | Dangerous materials, data privacy, ethical concerns |
+| Logician | OpenAI (falls back to Claude) | Experimental logic, controls, statistical plan, confounds |
+| Clarity Critic | Claude | Vague or underspecified steps (reads as a "tired junior researcher") |
+
+**Veto logic:** if ANY reviewer returns FAIL, the protocol is REJECTED. Max 2 revision rounds. Graceful degradation: works with 2/3 or 1/3 models available.
+
+### 9. Thompson Sampling for Experiment Scheduling
+
+TrueSkill solved "which hypothesis is best?" Thompson Sampling solves **"which hypothesis should get the next GPU-hour?"**
+
+Each hypothesis is a slot machine arm with unknown reward, modeled as Beta(alpha, beta):
+- alpha = prior successes (reflection score, novelty, evidence strength)
+- beta = prior failures (critique severity, feasibility issues)
+
+Each scheduling round: sample from each arm's posterior, pick the highest, run the experiment, update based on result. Mathematically optimal explore/exploit.
+
+### 10. Cascading Verification Protocol
+
+Drug development has Phase I/II/III/IV trials. We do the same:
+
+```
+Phase I  -- SANITY CHECK (2 min, synthetic data, 1 seed)
+Phase II -- SIGNAL DETECTION (10 min, real data subset, 1 seed)
+Phase III -- FULL VALIDATION (30 min, full data, 3 seeds)
+Phase IV -- ROBUSTNESS (60 min, multiple datasets, 5 seeds, ablations)
 ```
 
-We compute **split conformal prediction intervals** on every metric:
-1. Split seeds into calibration set and test set
-2. Compute nonconformity scores on calibration set
-3. Use the (1-α) quantile of scores to construct prediction set
-4. Result: guaranteed coverage regardless of distribution shape
+Each phase gates the next. Weak hypotheses die early, freeing compute for strong ones.
 
-**Why this matters:** When we say "accuracy is 0.73 ± 0.02 (95% CI)", that's a real guarantee, not an assumption. Reviewers notice.
+### 11. Adversarial Verdict Tribunal
 
-### 6. Agentic Self-Debugging Code Loop
+Instead of one LLM saying "SUPPORTED," we run a trial:
+- **Prosecution Agent** (argues REFUTED): searches for counter-evidence, highlights failures
+- **Defense Agent** (argues SUPPORTED): contextualizes results, cites supporting literature
+- **Judge Panel** (3 independent LLMs): methodology expert, domain expert, statistics expert -- majority vote with dissenting opinions recorded
 
-**Current problem:** CodingAgent generates code, LabManager runs it. If it crashes on GPU, that's it — recorded as FAILED.
+### 12. Conformal Prediction for Distribution-Free Guarantees
 
-**New approach:** The CodingAgent gets tool access and enters a debug loop:
-
+Standard CI assumes normality. Conformal prediction makes zero distributional assumptions:
 ```
-Generate experiment code
-  → Static validation (syntax, CLI flags, baseline coverage)
-  → Pilot run on CPU (synthetic data, 1 epoch)
-  → If crash:
-      Read stderr
-      web_search("pytorch {error_message} fix")
-      academic_search("efficient {technique} implementation")
-      Fix code
-      Retry (up to 3×)
-  → If pilot passes → submit for GPU execution
-  → If GPU execution fails:
-      Read stderr + stdout from remote
-      Diagnose: OOM? CUDA error? numerical instability? timeout?
-      Apply targeted fix
-      Retry (up to 2×)
+Standard CI:  "mean +/- 1.96 * std/sqrt(n)"  (assumes Gaussian)
+Conformal:    "with 95% coverage, true value in [a, b]"  (guaranteed, no assumptions)
 ```
 
-The agent can search StackOverflow, PyTorch docs, and paper implementations while debugging. This alone should 3-5x the experiment success rate.
+### 13. World-Class Prompts
 
-### 7. Information-Theoretic Experiment Design
-
-**Analogy:** Instead of "run CIFAR-10 and see what happens," compute which experiment configuration would tell us the MOST about whether the hypothesis is true.
-
-The ExperimentDesignAgent uses **Expected Information Gain (EIG)** from Bayesian optimal experimental design:
-
-```
-EIG(experiment) = H(hypothesis) - E[H(hypothesis | outcome)]
-```
-
-In practice:
-- LLM estimates: "If we run on CIFAR-10, a positive result is expected (low info). If we run on a harder dataset where our method's advantage should be bigger, the result is more informative."
-- The agent designs experiments that **maximize information per GPU-minute**
-- Ablation studies are ordered by expected information gain (test the most uncertain component first)
+30+ prompts upgraded across all agents with:
+- Chain-of-thought reasoning instructions
+- Expert personas (e.g., "Senior Principal Investigator at a top-tier research institute")
+- Rubrics with weighted criteria (Evidence Quality 30%, Novelty 25%, Feasibility 25%, Testability 20%)
+- Anti-hallucination guards ("Only include constraints logically entailed by the research goal")
+- Deliberation processes ("For EACH criterion, state which is stronger and WHY")
 
 ---
 
 ## Data Models (src/co_scientist/models/core.py)
 
-### Existing Models (Stages 1-3, co-founder owns)
+### Core Models
 
 #### Hypothesis
 ```python
@@ -327,7 +344,7 @@ class Hypothesis(BaseModel):
     citations: List[str]
     evidence: List[EvidenceItem]         # [{claim, source_id, source_url, confidence}]
     search_context: List[str]            # What the agent searched for
-    generation_mode: str                 # literature_exploration|simulated_debate|assumption_identification|research_expansion|...
+    generation_mode: str                 # literature_exploration|simulated_debate|assumption_identification|research_expansion|expert_injected
     critique: str                        # Set by Reflection
     novelty_score: float                 # 0-1, set by Generation LLM
     testability_score: float             # 0-1
@@ -336,80 +353,82 @@ class Hypothesis(BaseModel):
     trueskill_mu: float = 25.0           # TrueSkill quality estimate (primary)
     trueskill_sigma: float = 8.333       # TrueSkill uncertainty
     matches_played: int = 0
-    status: HypothesisStatus             # PENDING → REVIEWED → RUNNING → COMPLETED → FAILED
+    novelty_distance: float = 0.0        # Semantic distance from seed corpus (0-1, higher = more novel)
+    composite_score: float = 0.0         # alpha * trueskill_conservative + (1-alpha) * novelty_distance
+    known_failures: List[str] = []       # Failed approaches this relates to (negative knowledge)
+    status: HypothesisStatus             # PENDING -> REVIEWED -> RUNNING -> COMPLETED -> FAILED
 ```
 
-#### PaperRecord, ReviewBundle, TournamentMatch, MetaReview, ResearchState
-(Unchanged — see co-founder's implementation)
+#### TournamentMatch
+```python
+class TournamentMatch(BaseModel):
+    hypothesis_a: str
+    hypothesis_b: str
+    debate_depth: str                    # "single-turn" | "multi-turn"
+    rationale: str
+    winner: str                          # hypothesis ID or "DRAW"
+    is_draw: bool = False                # TrueSkill draw support
+    judge_confidence: float = 0.0
+    vote_breakdown: Dict[str, float] = {}
+    elo_delta_a: float = 0.0             # Legacy Elo delta
+    elo_delta_b: float = 0.0
+    mu_delta_a: float = 0.0              # TrueSkill mu change for A
+    mu_delta_b: float = 0.0              # TrueSkill mu change for B
+    sigma_a_after: float = 0.0           # TrueSkill sigma for A after match
+    sigma_b_after: float = 0.0           # TrueSkill sigma for B after match
+```
 
-### New Models (Stages 4+, we own)
+#### PaperRecord, ReviewBundle, MetaReview, ResearchState
+(See `models/core.py` for full definitions)
+
+### Post-Supervisor Pipeline Models
 
 #### ExperimentDesign
 ```python
 class SuccessCriterion(BaseModel):
     metric: str                          # "top1", "f1", "bleu", etc.
-    comparison: str                      # "greater_than" | "less_than" | "within"
-    threshold: float                     # e.g. 0.05 for 5% improvement
-    baseline: str                        # what to compare against
-    significance_level: float = 0.05     # α for statistical test
+    threshold: float                     # e.g. 0.5
+    direction: str = "higher_is_better"  # "higher_is_better" | "lower_is_better"
 
 class AblationComponent(BaseModel):
     name: str                            # "attention_mechanism", "skip_connections", etc.
     description: str
-    removal_strategy: str                # "remove" | "replace_with_baseline" | "scale_to_zero"
-    expected_impact: str                 # LLM's prediction of what happens without it
+    removable: bool = True
 
 class ExperimentDesign(BaseModel):
     hypothesis_id: str
-    experiment_type: str                 # "classification" | "regression" | "generation" | "retrieval"
-    independent_variables: List[str]     # What we change
-    dependent_variables: List[str]       # What we measure
-    controlled_variables: List[str]      # What we hold constant
+    phase: int = 1                       # I=pilot, II=main, III=ablation, IV=stress
     success_criteria: List[SuccessCriterion]
-    ablation_plan: List[AblationComponent]
-    datasets: List[str]                  # Ordered by expected information gain
+    ablation_components: List[AblationComponent]
+    datasets: List[str]
     baselines: List[str]
-    compute_budget_minutes: int
-    required_seeds: int                  # From power analysis
-    phase: str                           # "screening" | "signal" | "validation" | "robustness"
+    seeds: List[int]                     # [1, 2, 3] default
+    metrics: List[str]
+    timeout_seconds: int = 120
+    command_template: str = "python experiment.py"
 ```
 
-#### StatisticalResult
+#### StatisticalAnalysis
 ```python
 class ComparisonResult(BaseModel):
-    metric: str
+    baseline: str
     candidate_mean: float
-    candidate_std: float
-    candidate_values: List[float]        # Per-seed values
-    baseline_name: str
     baseline_mean: float
-    baseline_std: float
-    baseline_values: List[float]
-    effect_size_cohens_d: float          # Standardized effect size
-    p_value: float                       # From chosen test
-    test_used: str                       # "paired_t" | "wilcoxon" | "bootstrap" | "permutation"
-    significant: bool                    # p < α after correction
-    ci_lower: float                      # Confidence interval
+    p_value: float
+    effect_size: float
+    ci_lower: float
     ci_upper: float
-    conformal_lower: float              # Conformal prediction band (distribution-free)
-    conformal_upper: float
-    conformal_coverage: float           # Target coverage (e.g. 0.95)
-
-class AblationResult(BaseModel):
-    component_name: str
-    full_model_metric: float
-    ablated_metric: float
-    delta: float                         # How much removing this component costs
-    relative_importance: float           # Normalized: this component's share of total performance
+    significant: bool
 
 class StatisticalAnalysis(BaseModel):
     hypothesis_id: str
-    comparisons: List[ComparisonResult]  # One per (metric, baseline) pair
+    comparisons: List[ComparisonResult]
     ablations: List[AblationResult]
-    multiple_comparison_method: str      # "holm_bonferroni" | "benjamini_hochberg"
-    any_significant: bool               # After correction
-    primary_metric_supported: bool
-    power_achieved: float               # Observed statistical power
+    conformal_lower: float
+    conformal_upper: float
+    conformal_coverage: float = 0.95
+    overall_significant: bool
+    summary: str
 ```
 
 #### VerdictDeliberation
@@ -417,15 +436,14 @@ class StatisticalAnalysis(BaseModel):
 class TribunalArgument(BaseModel):
     role: str                            # "prosecution" | "defense"
     argument: str
-    evidence_cited: List[str]
-    key_points: List[str]
+    evidence: List[str]
+    confidence: float
 
 class JudgeVote(BaseModel):
-    judge_id: str                        # "methodology_expert" | "domain_expert" | "statistics_expert"
-    verdict: str                         # SUPPORTED | REFUTED | PARTIAL | INCONCLUSIVE
+    judge_role: str                      # "methodology" | "domain" | "statistics"
+    verdict: str                         # SUPPORTED | REFUTED | INCONCLUSIVE
+    reasoning: str
     confidence: float
-    rationale: str
-    conditions: List[str]               # "supported IF ..."
 
 class VerdictDeliberation(BaseModel):
     hypothesis_id: str
@@ -433,246 +451,142 @@ class VerdictDeliberation(BaseModel):
     defense: TribunalArgument
     judge_votes: List[JudgeVote]
     final_verdict: str
-    unanimous: bool
-    majority_confidence: float
-    dissenting_opinion: Optional[str]
-    verdict_summary: str                 # 1-paragraph for the paper
+    dissenting_opinions: List[str]
+    confidence: float
 ```
 
 #### PaperDraft
 ```python
 class SectionDraft(BaseModel):
     section_name: str                    # "abstract" | "introduction" | "related_work" | ...
-    candidates: List[str]               # Multiple generated versions
-    selected_index: int                  # Winner of TrueSkill tournament
+    content: str
     trueskill_mu: float
     trueskill_sigma: float
-    review_feedback: List[str]           # From simulated peer review
 
 class PeerReview(BaseModel):
-    reviewer_persona: str               # "methodology_expert" | "domain_expert" | "statistics_expert"
-    overall_score: int                   # 1-10 (mimics conference scale)
+    reviewer_id: str
+    section_name: str
+    score: float                         # 1-10
     strengths: List[str]
     weaknesses: List[str]
-    questions: List[str]
-    missing_references: List[str]
-    recommendation: str                  # "accept" | "weak_accept" | "weak_reject" | "reject"
+    suggestions: List[str]
 
 class PaperDraft(BaseModel):
     sections: List[SectionDraft]
-    bib_entries: List[str]               # BibTeX entries
-    figures: List[str]                   # Paths to generated figure files
-    peer_reviews: List[PeerReview]       # From simulated review
-    revision_notes: List[str]            # Changes made in response to reviews
+    reviews: List[PeerReview]
+    bib_entries: List[str]
+    figure_paths: List[str]
+    revision_count: int = 0
 ```
 
 ---
 
 ## Data Flow Between Stages
 
-### Stages 1-3: Ingest → Mine Gaps → Supervisor Loop
-(Co-founder owns — see their documentation)
-
-### Stage 4: Experiment Design (NEW)
+### Stages 1-2: Ingest -> Mine Gaps
 ```
-Input:  top-k hypotheses (by TrueSkill conservative score), papers, constraints
-Output: List[ExperimentDesign] → state.experiment_designs
+Input:  user goal string
+Output: ~100-150 PaperRecord objects + ~8 GapItem objects
 
-For each hypothesis, the ExperimentDesignAgent:
-  1. Determines experiment type (not everything is image classification)
-  2. Identifies independent/dependent/controlled variables
-  3. Plans ablation studies (which components to isolate)
-  4. Sets success criteria UPFRONT ("supported if top1 improves >3% with p<0.05")
-  5. Computes required seeds via power analysis
-  6. Orders datasets by expected information gain
-  7. Estimates compute budget per phase
-
-The agent has tool access: searches for standard benchmarks, evaluation protocols,
-and baseline implementations relevant to the hypothesis domain.
+1. Seed & Expand: OpenAlex top-cited → Semantic Scholar graph walk → arXiv latest
+2. Keyword-based: Semantic Scholar + OpenReview + PMLR + CVF
+3. Deduplicate by normalized title
+4. Gap Mining: LLM reads 80+ abstracts → identifies unresolved gaps
 ```
 
-### Stage 5: Adaptive Execution (UPGRADED)
+### Stage 3: Supervisor Loop
 ```
-Input:  List[ExperimentDesign], constraints, compute budget
-Output: state.experiment_runs (with per-phase results)
+Input:  papers, gaps, user goal
+Output: ranked hypotheses with reviews, TrueSkill ratings, novelty scores
+
+The supervisor LLM orchestrates dynamically:
+
+  Step 0: Parse research plan (goal → domain, criteria, constraints, anti-goals)
+
+  Each iteration:
+    0. Poll for expert input (feedback, injected hypotheses, goal refinement)
+    1. Calculate statistics (hypotheses count, review status, TrueSkill convergence)
+    2. LLM decides tasks: which agents to run, in what order, with what params
+    3. Execute tasks: generation → reflection → proximity → ranking → evolution → meta_review
+    4. Compute novelty distances + composite scores (Devil's Advocate)
+    5. Run cross-pollination (iteration > 0): abstract problem → search 3 unrelated fields
+    6. Check terminal condition (max iterations, TrueSkill convergence, LLM stop signal)
+```
+
+### Stage 4: Experiment Design (PI Agent + Review Committee)
+```
+Input:  top hypothesis (by composite_score), papers, gaps, reviews, meta_review
+Output: approved research protocol (Markdown, 10 sections)
+
+1. PI Agent (ExperimentDesigner) drafts comprehensive protocol:
+   - Full research context: papers, gaps, reviews, known failures, meta-review
+   - Domain-adaptive: biology/CS-ML/social science
+   - 10 sections: Abstract through References
+
+2. Review Committee gates the protocol (3 reviewers in parallel):
+   - Safety Officer (Gemini + Google Search)
+   - Logician (OpenAI, falls back to Claude)
+   - Clarity Critic (Claude)
+   - Veto logic: ANY FAIL → REJECTED
+
+3. If rejected: PI Agent revises based on consolidated feedback (max 2 attempts)
+4. Protocol saved to run_dir/protocols/
+```
+
+### Stage 5: Adaptive Execution
+```
+Input:  experiment designs, compute budget
+Output: experiment runs with per-phase results
 
 Thompson Sampling scheduler decides execution order.
-
-For each selected hypothesis:
-  Phase I — SANITY CHECK (2 min, synthetic, 1 seed)
-    CodingAgent generates experiment code (with tool access for debugging)
-    Pilot run on CPU/tiny-GPU
-    If crash → agentic debug loop (read stderr → search → fix → retry ×3)
-    Kill if: crash after 3 retries, NaN loss, 0% accuracy
-
-  Phase II — SIGNAL DETECTION (10 min, real data subset, 1 seed)
-    Must beat trivial baseline
-    Kill if: no improvement over random/majority
-    Thompson Sampling updates posterior: high reward → more compute for this hypothesis
-
-  Phase III — FULL VALIDATION (30 min, full data, 3 seeds)
-    Run against all planned baselines
-    Must show statistical significance (p < 0.05)
-    Kill if: fails significance test on primary metric
-
-  Phase IV — ROBUSTNESS (60 min, multiple datasets, 5 seeds, ablations)
-    Cross-dataset generalization
-    Ablation studies (remove each component, measure impact)
-    Sensitivity analysis (vary hyperparameters)
-    No kill — all results reported
-
-Thompson Sampling continuously re-prioritizes: hypotheses that pass phases get more compute.
-Hypotheses that fail early free budget for others.
+Cascading verification: Phase I (2min) → II (10min) → III (30min) → IV (60min).
+Agentic self-debugging: code crash → read stderr → web_search fix → retry.
 ```
 
-### Stage 6: Statistical Analysis (NEW — replaces single-call VerdictEngine)
+### Stage 6: Statistical Analysis
 ```
-Input:  state.experiment_runs (all phases), experiment_designs
-Output: state.statistical_analyses (List[StatisticalAnalysis])
+Input:  experiment runs, designs
+Output: StatisticalAnalysis per hypothesis
 
-Deterministic computations (no LLM involved):
-  1. Per-hypothesis, per-metric:
-     - Mean, std, per-seed values
-     - Effect size (Cohen's d)
-     - Appropriate test selection:
-       * Paired t-test (if normal, n≥30)
-       * Wilcoxon signed-rank (if non-normal or small n)
-       * Bootstrap CI (always, as backup)
-     - Conformal prediction intervals (distribution-free guarantees)
-  2. Multiple comparison correction (Holm-Bonferroni across all tests)
-  3. Ablation decomposition:
-     - Relative importance of each component
-     - Which components are necessary vs nice-to-have
-  4. Cross-hypothesis meta-analysis:
-     - Are there patterns? (e.g., "attention helps small models but hurts large ones")
-     - Failure forensics: implementation bug vs wrong idea?
-  5. Power analysis:
-     - Was the experiment adequately powered?
-     - How many more seeds would we need for significance?
+Deterministic computations (no LLM):
+  - Paired t-test / Wilcoxon / bootstrap CI per metric per baseline
+  - Conformal prediction intervals (distribution-free)
+  - Multiple comparison correction (Holm-Bonferroni)
+  - Ablation decomposition
+  - Power analysis
 ```
 
-### Stage 7: Verdict Tribunal (UPGRADED)
+### Stage 7: Verdict Tribunal
 ```
-Input:  state.statistical_analyses, experiment_runs, hypotheses, papers
-Output: state.verdict_deliberations (List[VerdictDeliberation])
+Input:  statistical analyses, experiment runs, hypotheses
+Output: VerdictDeliberation per hypothesis
 
-For each hypothesis:
-  1. PROSECUTION AGENT (LLM + tools, argues REFUTED):
-     - Highlights failed metrics, statistical weaknesses
-     - Searches for counter-evidence in literature
-     - Challenges: "Is this the hypothesis or just hyperparameter tuning?"
-     - Checks for data leakage, p-hacking, cherry-picking
-
-  2. DEFENSE AGENT (LLM + tools, argues SUPPORTED):
-     - Highlights successful metrics, ablation insights
-     - Contextualizes failures ("expected for small dataset")
-     - Cites supporting literature
-     - Argues for partial support where applicable
-
-  3. JUDGE PANEL (3 independent LLM calls):
-     Judge 1 — Methodology Expert: experimental design soundness
-     Judge 2 — Domain Expert: scientific plausibility, positioning
-     Judge 3 — Statistics Expert: statistical validity, conformal bounds
-
-     Each judge reads prosecution + defense + raw statistics.
-     Each votes independently.
-     Majority determines verdict.
-     Dissenting opinion recorded.
-
-  Verdict options: SUPPORTED | REFUTED | PARTIAL | INCONCLUSIVE
-  PARTIAL is new: "supported for X but not Y" (common in real science)
+Adversarial trial:
+  - Prosecution argues REFUTED (with search tools for counter-evidence)
+  - Defense argues SUPPORTED (contextualizes results)
+  - 3 judges vote independently: SUPPORTED | REFUTED | PARTIAL | INCONCLUSIVE
 ```
 
-### Stage 8: Visualization (NEW)
+### Stage 8: Visualization
 ```
-Input:  state.statistical_analyses, experiment_runs, hypotheses
-Output: state.figures (List[FigurePath]) — saved to run_dir/figures/
-
-Auto-generated figures:
-  1. Comparison bar charts — candidate vs baselines with error bars + significance stars (*p<0.05, **p<0.01)
-  2. Training curves — loss and metric over epochs (if training logs captured)
-  3. Ablation heatmap — component importance matrix
-  4. Radar/spider plots — multi-dimensional comparison (accuracy, params, latency, memory)
-  5. Conformal prediction bands — metric ± conformal interval across seeds
-  6. Hypothesis evolution tree — parent→child lineage with TrueSkill scores (from supervisor loop)
-  7. Thompson Sampling trace — how compute was allocated across hypotheses over time
-
-All figures output as PDF (vector) for LaTeX inclusion.
-Matplotlib style: publication-ready, colorblind-safe palette, consistent fonts.
+Input:  statistical analyses, runs, hypotheses
+Output: publication-quality figures (PDF, colorblind-safe)
 ```
 
-### Stage 9: Multi-Pass Paper Writing (UPGRADED)
+### Stage 9: Multi-Pass Paper Writing
 ```
-Input:  everything (papers, hypotheses, statistical analyses, verdicts, figures)
-Output: paper/main.tex + paper/references.bib + paper/figures/*.pdf
-
-Pass 1 — OUTLINE:
-  LLM creates section-by-section outline with key arguments, figure placements, citation targets.
-
-Pass 2 — DRAFT:
-  For each section, generate 3 candidate versions:
-    Candidate A: Technical depth focus
-    Candidate B: Narrative clarity focus
-    Candidate C: Novelty emphasis focus
-  Run TrueSkill tournament: pairwise LLM comparison → select winner by μ-3σ.
-
-  Sections written:
-    - Abstract (with quantitative results)
-    - Introduction (problem → gap → contribution → results preview)
-    - Related Work (proper \cite{} from generated .bib, positioned against our contribution)
-    - Methodology (hypothesis description, architectural details)
-    - Experimental Setup (datasets, baselines, metrics, compute — from ExperimentDesign)
-    - Results (tables + figures integrated, statistical significance reported)
-    - Ablation Study (from StatisticalAnalysis ablation results)
-    - Discussion (prosecution/defense arguments repurposed here)
-    - Conclusion + Future Work
-    - Appendix (full hyperparameters, additional results, reproducibility details)
-
-Pass 3 — SIMULATED PEER REVIEW:
-  3 AI reviewers with different personas:
-    Reviewer 1 (Methodology): "Is the experimental design sound?"
-    Reviewer 2 (Domain): "Is this positioned correctly? Missing references?"
-    Reviewer 3 (Clarity): "Can a reader follow this? Are claims supported by evidence?"
-  Each outputs: score (1-10), strengths, weaknesses, questions, recommendation.
-
-Pass 4 — REVISION:
-  LLM reads all reviews and revises the paper:
-    - Addresses each weakness
-    - Answers each question (adds clarification to paper)
-    - Adds missing references
-    - Tones down unsupported claims
-
-Pass 5 — POLISH:
-  Final pass for consistency, grammar, LaTeX formatting, figure/table references.
-
-BibTeX: generated from all cited PaperRecord objects, with proper keys.
+Pass 1: Outline  |  Pass 2: Draft (3 candidates per section, TrueSkill tournament)
+Pass 3: Simulated peer review  |  Pass 4: Revision  |  Pass 5: Polish
 ```
 
-### Stage 10: Reproducibility Package (NEW)
+### Stage 10: Reproducibility Package
 ```
-Input:  all experiment code, configs, results
-Output: run_dir/reproducibility/
-
-Contents:
-  - Dockerfile (exact environment: Python version, CUDA version, all pinned deps)
-  - requirements.txt (pinned versions, not ranges)
-  - All experiment scripts
-  - download_data.sh (dataset download commands)
-  - run_all.sh (one-command full reproduction)
-  - expected_results.json (what results should look like, within conformal bounds)
-  - hardware_specs.json (GPU model, memory, CUDA version, driver version)
-  - random_seeds.json (all seeds used)
-  - README.md (how to reproduce, expected runtime, cost estimate)
+Dockerfile, requirements.txt, scripts, expected_results.json, seeds, README
 ```
 
 ### Stage 11: Compile PDF
 ```
-Input:  paper/main.tex, paper/references.bib, paper/figures/*.pdf
-Output: paper/main.pdf
-
-Compilation: pdflatex → bibtex → pdflatex → pdflatex (proper bibliography resolution)
-If compilation fails: LLM reads the .log, fixes LaTeX errors, retries (up to 3×)
-Remote compilation on Lambda if local pdflatex unavailable.
+pdflatex → bibtex → pdflatex → pdflatex (with auto-fix on failure)
 ```
 
 ---
@@ -686,7 +600,12 @@ Keys stored:
   "meta_review_feedback" → str    # Appended to ALL agent system prompts
   "research_overview"    → str    # Maps knowledge boundaries
   "supervisor_stats"     → dict   # {hypotheses_generated, reviewed, unreviewed, matches, top_elo, avg_elo, iteration}
-  "thompson_state"       → dict   # Thompson Sampling arm posteriors (α, β per hypothesis)
+  "research_plan"        → dict   # {domain, evaluation_criteria, constraints, preferences, key_terms, success_criteria, anti_goals}
+  "cross_pollination_abstraction" → str  # Abstract problem structure + adjacent field queries
+  "run_id"               → str    # For expert-in-the-loop polling
+  "goal_refined"         → bool   # Set when expert refines the goal
+  "protocol_rejection_feedback" → str  # If review committee rejects protocol
+  "thompson_state"       → dict   # Thompson Sampling arm posteriors (alpha, beta per hypothesis)
   "phase_results"        → dict   # Per-hypothesis phase completion status
 
 Access: memory.get_agent_context("generation") returns formatted string:
@@ -704,14 +623,22 @@ Persistence: run_dir/context_memory.json
 
 ## LLM Provider Interface
 
-Every agent takes an `LLMProvider` that abstracts Claude vs Gemini:
+Every agent takes an `LLMProvider` that abstracts Claude, Gemini, and OpenAI:
 
 ```python
 class LLMProvider(ABC):
-    def text(self, system, prompt, tools=None, max_tool_rounds=6) -> str
+    def text(self, system, prompt, tools=None, max_tool_rounds=6, temperature=None, max_tokens=None) -> str
     def json(self, system, prompt, schema_hint=None, tools=None) -> dict
     def judge_pair(self, hypothesis_a, hypothesis_b, debate_depth) -> dict
 ```
+
+**Three providers:**
+
+| Provider | Backend | Key Feature |
+|----------|---------|-------------|
+| `ClaudeProvider` | Anthropic API | tool_use agentic loop, extended thinking for Opus models |
+| `GeminiProvider` | Google genai SDK | Native Google Search grounding (always enabled), function calling |
+| `OpenAIProvider` | OpenAI SDK | Function calling, used by Review Committee's Logician |
 
 When `tools` are passed, the provider runs an agentic loop:
 1. Send prompt + tool definitions to LLM
@@ -725,11 +652,13 @@ When `tools` are passed, the provider runs an agentic loop:
 |-------|-----------|----------------|---------------|
 | Generation | Yes | Yes | Yes |
 | Reflection (passes 2-4) | Yes | Yes | Yes |
-| Evolution (grounding, out-of-box) | Yes | Yes | Yes |
+| Evolution (grounding, feasibility, out-of-box) | Yes | Yes | Yes |
 | Meta-review (task 3) | Yes | Yes | No |
 | Ranking | No | No | No |
 | Proximity | No | No | No |
-| **Experiment Designer** | **Yes** | **Yes** | **Yes** |
+| Novelty | No | No | No |
+| **Experiment Designer (PI Agent)** | **Yes** | **Yes** | **Yes** |
+| **Review Committee (Safety)** | **Yes** | **Yes** | No |
 | **CodingAgent (upgraded)** | **Yes** | **Yes** | No |
 | **Prosecution Agent** | **Yes** | **Yes** | **Yes** |
 | **Defense Agent** | **Yes** | **Yes** | **Yes** |
@@ -745,32 +674,63 @@ GEMINI_API_KEY=...
 LLM_PROVIDER=claude              # claude|gemini|both
 GEMINI_MODEL=gemini-2.0-flash
 
+# Optional (for OpenAI support -- used by Review Committee Logician)
+OPENAI_API_KEY=sk-...
+OPENAI_MODEL=gpt-4o
+OPENAI_MAX_OUTPUT_TOKENS=4096
+OPENAI_TEMPERATURE=0.2
+
 # Per-agent LLM (when LLM_PROVIDER=both)
 GENERATION_LLM=claude
 REFLECTION_LLM=claude
 RANKING_LLM=claude
+EVOLUTION_LLM=claude
+META_REVIEW_LLM=claude
+SUPERVISOR_LLM=claude
+EXPERIMENT_DESIGNER_LLM=claude
+CODING_LLM=claude
+VERDICT_TRIBUNAL_LLM=claude
+VISUALIZATION_LLM=claude
+PAPER_WRITER_LLM=claude
+REPRODUCIBILITY_LLM=claude
 
 # Search
 SEARCH_ENABLED=true
 SEED_EXPAND_ENABLED=true
+
+# Generation modes
+GENERATION_ENABLE_DEBATES=true
+GENERATION_DEBATE_ROUNDS=3
+GENERATION_ENABLE_EXPANSION=true
+GENERATION_ENABLE_ASSUMPTIONS=true
+
+# Novelty vs Quality Balance (Devil's Advocate)
+NOVELTY_QUALITY_ALPHA=0.6         # 0.3=breakthrough, 0.6=balanced, 0.8=conservative
+NOVELTY_ALPHA_FLOOR=0.4           # alpha decays toward this floor over iterations
+
+# Cross-pollination
+CROSS_POLLINATION_ENABLED=true
 
 # Pipeline
 MAX_ITERATIONS=3
 TOP_K_HYPOTHESES=5
 TOURNAMENT_MATCHES=18
 
+# Reflection
+REFLECTION_SEQUENTIAL_PASSES=true
+
 # Experiment execution
-EXPERIMENT_PHASE_I_TIMEOUT_MIN=2
-EXPERIMENT_PHASE_II_TIMEOUT_MIN=10
-EXPERIMENT_PHASE_III_TIMEOUT_MIN=30
-EXPERIMENT_PHASE_IV_TIMEOUT_MIN=60
-EXPERIMENT_MAX_DEBUG_RETRIES=3
+EXPERIMENT_PHASE_I_TIMEOUT=120     # seconds (Phase I: sanity check)
+EXPERIMENT_PHASE_II_TIMEOUT=600    # seconds (Phase II: signal detection)
+EXPERIMENT_PHASE_III_TIMEOUT=1800  # seconds (Phase III: full validation)
+EXPERIMENT_PHASE_IV_TIMEOUT=3600   # seconds (Phase IV: robustness)
+MAX_DEBUG_RETRIES=3
 EXPERIMENT_SIGNIFICANCE_LEVEL=0.05
-EXPERIMENT_CONFORMAL_COVERAGE=0.95
+CONFORMAL_COVERAGE=0.95
 
 # Thompson Sampling
-THOMPSON_PRIOR_ALPHA=1.0          # Uniform prior
-THOMPSON_PRIOR_BETA=1.0
+THOMPSON_ALPHA_PRIOR=1.0          # Uniform prior
+THOMPSON_BETA_PRIOR=1.0
 
 # Paper writing
 PAPER_SECTION_CANDIDATES=3        # Versions per section for TrueSkill tournament
@@ -784,45 +744,61 @@ LAMBDA_SSH_KEY_PATH=/path/to/key
 ## API Endpoints
 
 ```
-POST   /api/run              Start research (body: {goal, options})
-GET    /api/run/{id}          Get status
-GET    /api/run/{id}/logs     Get saved logs
-GET    /api/runs              List all runs
-GET    /api/paper/{id}        Download PDF
-GET    /api/figures/{id}      Download figures archive
-GET    /api/repro/{id}        Download reproducibility package
-DELETE /api/run/{id}          Cancel run
-WS     /ws/logs/{id}          Real-time log stream
+POST   /api/run                      Start research (body: {goal, options})
+GET    /api/run/{id}                  Get status
+GET    /api/run/{id}/logs             Get saved logs
+GET    /api/runs                      List all runs
+GET    /api/paper/{id}                Download PDF
+GET    /api/figures/{id}              Download figures archive
+GET    /api/repro/{id}                Download reproducibility package
+DELETE /api/run/{id}                  Cancel run
+WS     /ws/logs/{id}                  Real-time log stream
+
+# Expert-in-the-Loop
+POST   /api/run/{id}/feedback         Inject expert feedback mid-run (body: {feedback})
+POST   /api/run/{id}/hypothesis       Inject expert hypothesis (body: {title, description, rationale, proposal})
+POST   /api/run/{id}/refine-goal      Refine research goal mid-run (body: {goal})
 ```
 
 ## Key Design Decisions
 
-**Hypothesis Generation & Ranking (co-founder):**
-1. **TrueSkill over Elo** — tracks uncertainty (σ), supports draws, faster convergence
-2. **6 sequential reflection passes** — each builds on prior, passes 2-4 actively search
-3. **4 generation modes** — lit exploration, debate (self-play), assumption chains, expansion
-4. **Seed & Expand** — citation graph > keyword search. Finds papers that matter.
-5. **Multi-LLM** — Claude for deep reasoning, Gemini for Google Search. Per-agent config.
-6. **Supervisor agent** — LLM decides what to do next (not a fixed pipeline)
-7. **Context memory** — meta-review feedback flows to ALL agents via shared memory
+**Hypothesis Generation & Ranking:**
+1. **TrueSkill over Elo** -- tracks uncertainty (sigma), supports draws, faster convergence, conservative mu-3*sigma ranking
+2. **Novelty Gap Scoring** -- Devil's Advocate composite score prevents bias toward "safe" ideas; alpha decays over iterations
+3. **Negative Knowledge** -- reflection agents search for failed approaches, stored as known_failures on hypotheses
+4. **Cross-Pollination** -- supervisor abstracts problem structure, searches 3 unrelated fields, generates bridging hypotheses
+5. **Smart Evolution** -- strategy selected by weakness analysis from reviews, not round-robin
+6. **Richer Debate Context** -- judge_pair() sees critique, evidence, known failures, TrueSkill, novelty distance
+7. **6 sequential reflection passes** -- each builds on prior, passes 2-4 actively search (including for negative knowledge)
+8. **4 generation modes** -- lit exploration, debate (self-play), assumption chains, expansion
+9. **Seed & Expand** -- citation graph > keyword search. Finds papers that matter.
+10. **Multi-LLM** -- Claude for deep reasoning, Gemini for Google Search, OpenAI for Review Committee. Per-agent config.
+11. **Supervisor agent** -- LLM decides what to do next (not a fixed pipeline) + research plan parsing + expert-in-the-loop
+12. **Context memory** -- meta-review feedback flows to ALL agents via shared memory
+13. **Research Plan Configuration** -- LLM parses goal into domain/criteria/constraints/preferences/anti-goals
+14. **Expert-in-the-Loop** -- 3 API endpoints for mid-run feedback, hypothesis injection, goal refinement
+15. **World-class prompts** -- 30+ prompts with CoT, expert personas, rubrics, anti-hallucination guards
 
-**Experimentation & Analysis (we own):**
-8. **Thompson Sampling** — optimal explore/exploit for GPU-hour allocation across hypotheses
-9. **Cascading verification** — Phase I→IV like clinical trials; kill weak hypotheses early
-10. **Agentic code debugging** — LLM searches for fixes when experiments crash, retries autonomously
-11. **Real statistics** — scipy t-tests, Wilcoxon, bootstrap CI, conformal prediction. Not LLM vibes.
-12. **Adversarial verdicts** — prosecution/defense/judge panel eliminates false positives
-13. **Conformal prediction** — distribution-free coverage guarantees on every metric
-14. **TrueSkill for paper sections** — tournament-optimized writing quality
-15. **Simulated peer review** — 3 AI reviewers critique before finalization
-16. **Auto-visualization** — publication-quality figures generated from results
-17. **Reproducibility-first** — every run produces a complete reproduction package
+**Experiment Design & Execution:**
+16. **PI Agent + Review Committee** -- 10-section protocol with 3-model review board and veto logic
+17. **Thompson Sampling** -- optimal explore/exploit for GPU-hour allocation across hypotheses
+18. **Cascading verification** -- Phase I->IV like clinical trials; kill weak hypotheses early
+19. **Agentic code debugging** -- LLM searches for fixes when experiments crash, retries autonomously
+
+**Analysis & Publishing:**
+20. **Real statistics** -- scipy t-tests, Wilcoxon, bootstrap CI, conformal prediction. Not LLM vibes.
+21. **Adversarial verdicts** -- prosecution/defense/judge panel eliminates false positives
+22. **Conformal prediction** -- distribution-free coverage guarantees on every metric
+23. **TrueSkill for paper sections** -- tournament-optimized writing quality
+24. **Simulated peer review** -- 3 AI reviewers critique before finalization
+25. **Auto-visualization** -- publication-quality figures generated from results
+26. **Reproducibility-first** -- every run produces a complete reproduction package
 
 ## Dependencies
 
 ```
 # Core
-anthropic, google-genai, langgraph, pydantic, pydantic-settings,
+anthropic, google-genai, openai, langgraph, pydantic, pydantic-settings,
 fastapi, uvicorn, requests, paramiko, trueskill, python-dotenv
 
 # Search & tools

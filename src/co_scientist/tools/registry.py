@@ -27,7 +27,6 @@ _AGENT_TOOL_MAP: Dict[str, List[str]] = {
     "experiment_designer": ["web_search", "academic_search", "read_paper_pdf"],
     "meta_review": ["web_search", "academic_search"],
     "meta-review": ["web_search", "academic_search"],
-    "experiment_designer": ["web_search", "academic_search"],
     "coding": ["web_search"],
     "prosecution": ["web_search", "academic_search"],
     "defense": ["web_search", "academic_search"],
