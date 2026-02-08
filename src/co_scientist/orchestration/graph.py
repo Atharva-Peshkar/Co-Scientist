@@ -17,7 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from co_scientist.agents import (
     CodingAgent,
     EvolutionAgent,
-    ExperimentDesigner,
+    ExperimentDesignerAgent,
     GenerationAgent,
     LabManagerAgent,
     MetaReviewAgent,
@@ -25,16 +25,20 @@ from co_scientist.agents import (
     ProximityAgent,
     RankingAgent,
     ReflectionAgent,
+    ReproducibilityAgent,
     ReviewCommittee,
     SupervisorAgent,
+    VerdictTribunalAgent,
+    VisualizationAgent,
 )
 from co_scientist.agents.ranking import conservative_score
-from co_scientist.analysis import VerdictEngine
+from co_scientist.analysis import StatisticsEngine, ThompsonScheduler, VerdictEngine
 from co_scientist.config import Settings
 from co_scientist.llm import ClaudeClient
 from co_scientist.llm.providers import LLMProvider, ClaudeProvider, GeminiProvider, ToolDef
 from co_scientist.memory import ContextMemory
 from co_scientist.models import (
+    ComparisonResult,
     ExperimentPlan,
     ExperimentRun,
     GapItem,
@@ -45,10 +49,12 @@ from co_scientist.models import (
     PaperRecord,
     ResearchState,
     ReviewBundle,
+    StatisticalAnalysis,
     TournamentMatch,
+    VerdictDeliberation,
 )
 from co_scientist.orchestration.state_store import StateStore
-from co_scientist.publishing import LatexBuilder
+from co_scientist.publishing import BibManager, LatexBuilder
 from co_scientist.research import GapMiningService, ResearchIngestionService
 from co_scientist.tools import ToolRegistry
 
@@ -81,6 +87,14 @@ class PipelineState(TypedDict, total=False):
     verdicts: List[Dict[str, Any]]
     meta_review: Optional[Dict[str, Any]]
     iteration: int
+
+    # Post-supervisor pipeline state
+    experiment_designs: List[Dict[str, Any]]
+    statistical_analyses: List[Dict[str, Any]]
+    verdict_deliberations: List[Dict[str, Any]]
+    paper_draft: Optional[Dict[str, Any]]
+    figure_paths: List[str]
+    thompson_state: Dict[str, Any]
 
     # Internal bookkeeping
     research_state: Any  # ResearchState (rich pydantic; not serialized through graph)
@@ -167,33 +181,53 @@ class PipelineNodes:
         self.evolution = EvolutionAgent(_get_llm("evolution"), _get_tools("evolution"))
         self.meta_review_agent = MetaReviewAgent(_get_llm("meta_review"), _get_tools("meta_review"))
 
-        # -- Agents that still use old ClaudeClient interface --
-        # These agents have not been migrated to LLMProvider yet.
-        # When running with gemini-only, self.llm may be None; these agents
-        # will fail at runtime if invoked without a Claude backend.
+        # -- Post-supervisor agents (all use LLMProvider) --
+        self.experiment_designer = ExperimentDesignerAgent(
+            _get_llm("experiment_designer"), _get_tools("experiment_designer"),
+        )
+        self.coding = CodingAgent(
+            _get_llm("coding"), _get_tools("coding"),
+        )
+        self.verdict_tribunal = VerdictTribunalAgent(
+            _get_llm("verdict_tribunal"), _get_tools("verdict_tribunal"),
+        )
+        self.viz_agent = VisualizationAgent(
+            _get_llm("visualization"), _get_tools("visualization"),
+        )
+        self.paper_writer = PaperWriterAgent(
+            builder=LatexBuilder(settings.paper_template_path),
+            llm=_get_llm("paper_writer"),
+            tools=_get_tools("paper_writer"),
+            num_candidates=settings.paper_section_candidates,
+            num_reviewers=settings.paper_num_reviewers,
+        )
+        self.reproducibility = ReproducibilityAgent(
+            _get_llm("reproducibility"), _get_tools("reproducibility"),
+        )
+
+        # -- Analysis engines (pure math, no LLM) --
+        self.stats_engine = StatisticsEngine(
+            significance_level=settings.experiment_significance_level,
+            conformal_coverage=settings.conformal_coverage,
+        )
+        self.thompson = ThompsonScheduler(
+            alpha_prior=settings.thompson_alpha_prior,
+            beta_prior=settings.thompson_beta_prior,
+        )
+
+        # -- Verdict engine (old, kept for compat) --
         if self.llm is not None:
-            self.coding = CodingAgent(self.llm)
             self.verdicts_engine = VerdictEngine(self.llm)
-            self.paper_writer = PaperWriterAgent(LatexBuilder(settings.paper_template_path), self.llm)
         else:
-            logger.warning(
-                "ClaudeClient unavailable (gemini-only mode); "
-                "CodingAgent, VerdictEngine, PaperWriterAgent will not be available."
-            )
-            self.coding = None  # type: ignore[assignment]
             self.verdicts_engine = None  # type: ignore[assignment]
-            self.paper_writer = None  # type: ignore[assignment]
+
         self.lab = LabManagerAgent(settings)
 
-        # -- Experiment Designer (PI Agent) + Review Committee --
-        self.experiment_designer = ExperimentDesigner(
-            self.default_llm,
-            _get_tools("generation"),  # Same tools as generation
-        )
+        # -- Review Committee (upstream PI agent review system) --
         self.review_committee = ReviewCommittee(
             claude_provider=self.claude_provider,
             gemini_provider=self.gemini_provider,
-            openai_provider=None,  # Set later if OpenAI key available
+            openai_provider=None,
             tools=_get_tools("generation"),
         )
 
@@ -624,6 +658,226 @@ class PipelineNodes:
         self._save(gs)
         return {"research_state": state}
 
+    # -- New post-supervisor nodes --
+
+    def adaptive_execute(self, gs: PipelineState) -> dict:
+        """Execute experiments with Thompson Sampling scheduling and cascading phases."""
+        logger.info("[node] adaptive_execute -- Running adaptive experiment execution...")
+        state = self._get_state(gs)
+        run_dir = Path(gs["run_dir"])
+
+        if state.thompson_state:
+            self.thompson = ThompsonScheduler.from_dict(state.thompson_state)
+
+        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        h_by_id = {h.id: h for h in top}
+        design_by_h = {d.hypothesis_id: d for d in state.experiment_designs}
+
+        schedule = self.thompson.get_schedule_order()
+        if not schedule:
+            schedule = [h.id for h in top]
+
+        runs: List[ExperimentRun] = []
+        for idx, h_id in enumerate(schedule, start=1):
+            h = h_by_id.get(h_id)
+            if h is None:
+                continue
+            design = design_by_h.get(h_id)
+            try:
+                logger.info("   -> [%d/%d] Building experiment for: %s", idx, len(schedule), h.title[:50])
+                h_dir = run_dir / f"h_{idx}_{h.id}"
+                h_dir.mkdir(parents=True, exist_ok=True)
+                if design:
+                    plan = self.coding.build_from_design(design, h, constraints=state.constraints)
+                else:
+                    plan = self.coding.build_experiment_plan(h, constraints=state.constraints)
+                plan.benchmark_tasks = plan.benchmark_tasks[:1]
+                plan.baselines = plan.baselines[:2]
+                plan.seeds = plan.seeds[:1]
+                state.experiment_plans.append(plan)
+                workspace = self.coding.write_workspace(plan, h, h_dir, constraints=state.constraints)
+                if gs.get("execute_remote", True):
+                    run = self.lab.execute_cascading(
+                        hypothesis=h, workspace_dir=workspace, run_dir=h_dir,
+                        design=design, coding_agent=self.coding,
+                    )
+                else:
+                    run = None
+                if run is not None:
+                    runs.append(run)
+                    success = run.status == "COMPLETED"
+                    self.thompson.update(h_id, success)
+                    if not success:
+                        self.thompson.terminate(h_id)
+            except Exception as exc:
+                logger.warning("   -> Experiment %d failed (non-fatal): %s", idx, exc)
+                runs.append(ExperimentRun(hypothesis_id=h.id, status="FAILED", stderr=str(exc)))
+                self.thompson.update(h_id, False)
+                self.thompson.terminate(h_id)
+
+        state.runs.extend(runs)
+        state.thompson_state = self.thompson.to_dict()
+        self._aggregate_run_results(run_dir)
+        logger.info("   -> Completed %d experiment runs", len(runs))
+        return {"research_state": state}
+
+    @staticmethod
+    def _aggregate_run_results(run_dir: Path) -> None:
+        """Merge all h_*/run_results.json into run_dir/run_results.json."""
+        from datetime import datetime, timezone
+        all_results: list = []
+        for h_dir in sorted(run_dir.glob("h_*")):
+            rr = h_dir / "run_results.json"
+            if rr.exists():
+                try:
+                    data = json.loads(rr.read_text(encoding="utf-8"))
+                    for entry in data.get("results", []):
+                        if isinstance(entry, dict):
+                            all_results.append(entry)
+                except Exception:
+                    pass
+        if not all_results:
+            return
+        agg: dict = {}
+        counts: dict = {}
+        for entry in all_results:
+            metrics = entry.get("metrics", {})
+            if isinstance(metrics, dict):
+                am = metrics.get("aggregate_metrics", {})
+                if isinstance(am, dict):
+                    for k, v in am.items():
+                        if isinstance(v, (int, float)):
+                            agg[k] = agg.get(k, 0.0) + float(v)
+                            counts[k] = counts.get(k, 0) + 1
+        aggregated = {k: agg[k] / counts[k] for k in agg if counts.get(k, 0) > 0}
+        payload = {
+            "run_id": run_dir.name, "results": all_results,
+            "result_count": len(all_results), "aggregated_metrics": aggregated,
+            "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        (run_dir / "run_results.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def statistical_analysis(self, gs: PipelineState) -> dict:
+        """Run statistical analysis on experiment results."""
+        logger.info("[node] statistical_analysis -- Analyzing results...")
+        import re as _re
+        state = self._get_state(gs)
+        run_dir = Path(gs["run_dir"])
+        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        runs_by_h = {r.hypothesis_id: r for r in state.runs}
+        analyses: List[StatisticalAnalysis] = []
+        for h in top:
+            run = runs_by_h.get(h.id)
+            if not run or not run.metrics:
+                analyses.append(StatisticalAnalysis(hypothesis_id=h.id, summary="No data."))
+                continue
+            by_config = run.metrics.get("by_config", {}) if isinstance(run.metrics, dict) else {}
+            candidate_results: Dict[str, List[float]] = {}
+            baseline_results: Dict[str, Dict[str, List[float]]] = {}
+            for ck, cm in by_config.items():
+                if not isinstance(cm, dict):
+                    continue
+                bl_m = _re.search(r"baseline=([^|]+)", str(ck))
+                bl = bl_m.group(1) if bl_m else "unknown"
+                for mk, mv in cm.items():
+                    if isinstance(mv, (int, float)):
+                        if bl == "candidate":
+                            candidate_results.setdefault(mk, []).append(float(mv))
+                        else:
+                            baseline_results.setdefault(bl, {}).setdefault(mk, []).append(float(mv))
+            try:
+                result = self.stats_engine.analyze_hypothesis(candidate_results, baseline_results)
+                comparisons = [
+                    ComparisonResult(
+                        baseline=c.get("baseline", "?"), candidate_mean=c.get("candidate_mean", 0),
+                        baseline_mean=c.get("baseline_mean", 0), p_value=c.get("p_value", 1),
+                        effect_size=c.get("effect_size", 0), ci_lower=c.get("ci_lower", 0),
+                        ci_upper=c.get("ci_upper", 0),
+                        significant=c.get("significant_corrected", c.get("significant", False)),
+                    ) for c in result.get("comparisons", [])
+                ]
+                analyses.append(StatisticalAnalysis(
+                    hypothesis_id=h.id, comparisons=comparisons,
+                    conformal_lower=result.get("conformal_lower", 0),
+                    conformal_upper=result.get("conformal_upper", 0),
+                    conformal_coverage=self.settings.conformal_coverage,
+                    overall_significant=result.get("overall_significant", False),
+                    summary=f"{len(comparisons)} comparisons.",
+                ))
+            except Exception as exc:
+                analyses.append(StatisticalAnalysis(hypothesis_id=h.id, summary=f"Failed: {exc}"))
+        state.statistical_analyses = analyses
+        try:
+            _write_analysis_report(run_dir, state)
+        except Exception:
+            pass
+        return {"research_state": state}
+
+    def verdict_tribunal_node(self, gs: PipelineState) -> dict:
+        """Adversarial verdict tribunal."""
+        logger.info("[node] verdict_tribunal -- Deliberating verdicts...")
+        state = self._get_state(gs)
+        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        deliberations = self.verdict_tribunal.deliberate_batch(top, state.runs, state.statistical_analyses)
+        state.verdict_deliberations = deliberations
+        state.verdicts = [
+            HypothesisVerdict(
+                hypothesis_id=d.hypothesis_id, verdict=d.final_verdict, confidence=d.confidence,
+                raw_model_confidence=d.confidence,
+                reasoning=f"Tribunal: {len(d.judge_votes)} judges, {len(d.dissenting_opinions)} dissenting.",
+            ) for d in deliberations
+        ]
+        return {"research_state": state}
+
+    def visualization(self, gs: PipelineState) -> dict:
+        """Generate figures."""
+        logger.info("[node] visualization -- Generating figures...")
+        state = self._get_state(gs)
+        run_dir = Path(gs["run_dir"])
+        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        try:
+            state.figure_paths = self.viz_agent.generate_figures(
+                top, state.runs, state.statistical_analyses,
+                state.verdict_deliberations, run_dir / "paper" / "figures",
+            )
+        except Exception as exc:
+            logger.warning("Visualization failed: %s", exc)
+            state.figure_paths = []
+        return {"research_state": state}
+
+    def multi_pass_paper(self, gs: PipelineState) -> dict:
+        """Multi-pass paper writing."""
+        logger.info("[node] multi_pass_paper -- Generating paper...")
+        state = self._get_state(gs)
+        run_dir = Path(gs["run_dir"])
+        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        bib = BibManager()
+        try:
+            self.paper_writer.write(
+                goal=gs["goal"], papers=state.papers, hypotheses=top,
+                verdicts=state.verdicts, run_dir=run_dir, constraints=state.constraints,
+                analyses=state.statistical_analyses, deliberations=state.verdict_deliberations,
+                figure_paths=state.figure_paths, bib_manager=bib, runs=state.runs,
+            )
+        except Exception as exc:
+            logger.error("Paper writing failed: %s", exc)
+        self._save(gs)
+        return {"research_state": state}
+
+    def reproducibility_package(self, gs: PipelineState) -> dict:
+        """Generate reproducibility package."""
+        logger.info("[node] reproducibility_package -- Generating...")
+        state = self._get_state(gs)
+        run_dir = Path(gs["run_dir"])
+        try:
+            self.reproducibility.generate(
+                sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]],
+                state.experiment_plans, state.runs, state.statistical_analyses, run_dir,
+            )
+        except Exception as exc:
+            logger.warning("Reproducibility failed: %s", exc)
+        return {"research_state": state}
+
     def compile_pdf_remote(self, gs: PipelineState) -> dict:
         """Compile LaTeX to PDF on the Lambda instance."""
         if not gs.get("execute_remote", True):
@@ -741,24 +995,32 @@ def build_graph(settings: Settings) -> StateGraph:
 
     graph = StateGraph(PipelineState)
 
+    # Pre-supervisor nodes
     graph.add_node("ingest", nodes.ingest)
     graph.add_node("mine_gaps", nodes.mine_gaps)
     graph.add_node("supervisor_loop", nodes.supervisor_loop)
+
+    # Post-supervisor 8-stage pipeline
     graph.add_node("experiment_design", nodes.experiment_design)
-    graph.add_node("code_and_execute", nodes.code_and_execute)
-    graph.add_node("analyze", nodes.analyze)
-    graph.add_node("write_paper", nodes.write_paper)
+    graph.add_node("adaptive_execute", nodes.adaptive_execute)
+    graph.add_node("statistical_analysis", nodes.statistical_analysis)
+    graph.add_node("verdict_tribunal", nodes.verdict_tribunal_node)
+    graph.add_node("visualization", nodes.visualization)
+    graph.add_node("multi_pass_paper", nodes.multi_pass_paper)
+    graph.add_node("reproducibility_package", nodes.reproducibility_package)
     graph.add_node("compile_pdf_remote", nodes.compile_pdf_remote)
 
-    # Linear flow: supervisor_loop -> experiment_design -> code_and_execute
     graph.add_edge(START, "ingest")
     graph.add_edge("ingest", "mine_gaps")
     graph.add_edge("mine_gaps", "supervisor_loop")
     graph.add_edge("supervisor_loop", "experiment_design")
-    graph.add_edge("experiment_design", "code_and_execute")
-    graph.add_edge("code_and_execute", "analyze")
-    graph.add_edge("analyze", "write_paper")
-    graph.add_edge("write_paper", "compile_pdf_remote")
+    graph.add_edge("experiment_design", "adaptive_execute")
+    graph.add_edge("adaptive_execute", "statistical_analysis")
+    graph.add_edge("statistical_analysis", "verdict_tribunal")
+    graph.add_edge("verdict_tribunal", "visualization")
+    graph.add_edge("visualization", "multi_pass_paper")
+    graph.add_edge("multi_pass_paper", "reproducibility_package")
+    graph.add_edge("reproducibility_package", "compile_pdf_remote")
     graph.add_edge("compile_pdf_remote", END)
 
     return graph

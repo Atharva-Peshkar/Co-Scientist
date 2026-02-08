@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 from co_scientist.config.settings import Settings
 from co_scientist.infra import LambdaAPIClient, SSHExecutor
 from co_scientist.infra.ssh_executor import SSHExecutionError
-from co_scientist.models import ExperimentRun, Hypothesis
+from co_scientist.models import ExperimentDesign, ExperimentRun, Hypothesis
 
 
 class LabManagerAgent:
@@ -339,6 +339,192 @@ class LabManagerAgent:
             raise RuntimeError(
                 f"Daily budget exceeded: spent={spent}, cap={self.settings.max_daily_budget_usd}"
             )
+
+    # -- Alias for backward compat --
+    def execute_single(self, hypothesis: Hypothesis, workspace_dir: Path, run_dir: Path) -> ExperimentRun:
+        """Alias for execute(), kept for backward compatibility."""
+        return self.execute(hypothesis, workspace_dir, run_dir)
+
+    def execute_cascading(
+        self,
+        hypothesis: Hypothesis,
+        workspace_dir: Path,
+        run_dir: Path,
+        design: Optional[ExperimentDesign] = None,
+        coding_agent: Optional[Any] = None,
+    ) -> ExperimentRun:
+        """Execute experiments in cascading phases (I->IV) with debug retry.
+
+        Phase I: Pilot run (1 seed, short timeout)
+        Phase II-IV: progressively larger experiments
+
+        Each phase has a gate check. Failed phases trigger debug-retry
+        via the CodingAgent before re-running.
+        """
+        import logging
+        import shutil
+        logger = logging.getLogger(__name__)
+
+        phase_timeouts_sec = {
+            1: self.settings.experiment_phase_i_timeout,
+            2: self.settings.experiment_phase_ii_timeout,
+            3: self.settings.experiment_phase_iii_timeout,
+            4: self.settings.experiment_phase_iv_timeout,
+        }
+        max_retries = self.settings.max_debug_retries
+        # Save and restore timeout (don't mutate settings in-place for thread safety)
+        original_timeout = self.settings.max_job_timeout_min
+
+        last_run: Optional[ExperimentRun] = None
+
+        for phase in range(1, 5):
+            timeout_sec = phase_timeouts_sec.get(phase, 600)
+            logger.info("  Phase %d: starting (timeout=%ds)", phase, timeout_sec)
+
+            # Prepare workspace for this phase
+            phase_dir = run_dir / f"phase_{phase}"
+            phase_dir.mkdir(parents=True, exist_ok=True)
+
+            phase_workspace = phase_dir / "workspace"
+            if phase_workspace.exists():
+                shutil.rmtree(phase_workspace)
+            shutil.copytree(workspace_dir, phase_workspace)
+
+            # Set timeout for this phase (convert seconds to minutes, minimum 2)
+            self.settings.max_job_timeout_min = max(2, timeout_sec // 60)
+
+            run = None
+            for retry in range(max_retries + 1):
+                try:
+                    run = self.execute(hypothesis, phase_workspace, phase_dir)
+                    last_run = run
+                except Exception as exc:
+                    logger.warning("  Phase %d attempt %d exception: %s", phase, retry + 1, exc)
+                    run = ExperimentRun(
+                        hypothesis_id=hypothesis.id,
+                        status="FAILED",
+                        stderr=str(exc),
+                    )
+                    last_run = run
+
+                # Check phase gate
+                if run and self._check_phase_gate(run, phase):
+                    logger.info("  Phase %d PASSED", phase)
+                    # Copy fixed workspace back so next phase gets the working code
+                    if phase_workspace.exists():
+                        if workspace_dir.exists():
+                            shutil.rmtree(workspace_dir)
+                        shutil.copytree(phase_workspace, workspace_dir)
+                    break
+
+                if retry < max_retries and coding_agent is not None:
+                    logger.info("  Phase %d: debug retry %d/%d", phase, retry + 1, max_retries)
+                    self._debug_retry(coding_agent, phase_workspace, run)
+                else:
+                    logger.warning("  Phase %d FAILED after %d attempts, stopping cascade", phase, retry + 1)
+                    self.settings.max_job_timeout_min = original_timeout
+                    return last_run or ExperimentRun(
+                        hypothesis_id=hypothesis.id, status="FAILED", stderr="All retries exhausted",
+                    )
+
+        self.settings.max_job_timeout_min = original_timeout
+        return last_run or ExperimentRun(
+            hypothesis_id=hypothesis.id, status="FAILED", stderr="No phases completed",
+        )
+
+    @staticmethod
+    def _check_phase_gate(run: ExperimentRun, phase: int) -> bool:
+        """Check if a phase's results meet the gate criteria.
+
+        Phase I: must complete AND produce at least one successful command with metrics.
+        Phase II+: must have non-empty aggregate_metrics with a top1 value.
+        """
+        if run.status != "COMPLETED":
+            return False
+        if not run.metrics:
+            return False
+
+        metrics = run.metrics
+        if not isinstance(metrics, dict):
+            return False
+
+        # Check successful_commands > 0 (catches the case where benchmarks ran but all commands failed)
+        successful = metrics.get("successful_commands", 0)
+        if isinstance(successful, (int, float)) and successful > 0:
+            # Phase I: at least one command succeeded
+            if phase == 1:
+                return True
+            # Phase II+: need actual metric values
+            agg = metrics.get("aggregate_metrics", {})
+            if isinstance(agg, dict) and len(agg) > 0:
+                return True
+
+        # Fallback: check if aggregate_metrics has real data
+        agg = metrics.get("aggregate_metrics", {})
+        if isinstance(agg, dict) and agg.get("top1") is not None:
+            return True
+
+        return False
+
+    @staticmethod
+    def _debug_retry(coding_agent: Any, workspace: Path, failed_run: Optional[ExperimentRun]) -> None:
+        """Ask the coding agent to fix the experiment code based on error output."""
+        import logging
+        logger = logging.getLogger(__name__)
+
+        if failed_run is None:
+            return
+
+        experiment_py = workspace / "experiment.py"
+        if not experiment_py.exists():
+            return
+
+        stderr_excerpt = (failed_run.stderr or "")[-3000:]
+        stdout_excerpt = (failed_run.stdout or "")[-1500:]
+        current_code = experiment_py.read_text(encoding="utf-8")
+
+        # Build a targeted fix prompt with the actual error
+        fix_prompt = (
+            "The experiment.py script failed when running on a remote GPU server.\n\n"
+            "ERROR OUTPUT (stderr):\n"
+            f"```\n{stderr_excerpt}\n```\n\n"
+            "STDOUT (last lines):\n"
+            f"```\n{stdout_excerpt}\n```\n\n"
+            "CURRENT CODE:\n"
+            f"```python\n{current_code}\n```\n\n"
+            "INSTRUCTIONS:\n"
+            "1. Analyze the error carefully.\n"
+            "2. Fix the SPECIFIC bug that caused the failure.\n"
+            "3. Common bugs to check:\n"
+            "   - DEVICE MISMATCH: model on GPU but data on CPU (or vice versa). "
+            "     Fix: use device = torch.device('cuda' if torch.cuda.is_available() else 'cpu'), "
+            "     model.to(device), inputs.to(device), targets.to(device).\n"
+            "   - IMPORT ERRORS: missing imports.\n"
+            "   - SHAPE MISMATCHES: wrong tensor dimensions.\n"
+            "   - ARGUMENT ERRORS: CLI args not parsed correctly.\n"
+            "4. Return the COMPLETE corrected script. Output ONLY valid Python code.\n"
+            "   No markdown fences, no backticks, no explanation text."
+        )
+        try:
+            fixed_code = coding_agent.llm.text(
+                system=(
+                    "You are a senior ML engineer debugging a PyTorch experiment script. "
+                    "Fix the exact bug shown in the error. Return only valid Python code."
+                ),
+                prompt=fix_prompt,
+                max_tokens=8192,
+            )
+            cleaned = coding_agent._extract_python(fixed_code)
+            if cleaned:
+                compile(cleaned, "experiment.py", "exec")
+                experiment_py.write_text(cleaned, encoding="utf-8")
+                logger.info("  Debug retry: code fixed and saved")
+            else:
+                logger.warning("  Debug retry: LLM returned empty code")
+        except SyntaxError as exc:
+            logger.warning("  Debug retry: fixed code has SyntaxError: %s", exc)
+        except Exception as exc:
+            logger.warning("  Debug retry: failed to apply fix: %s", exc)
 
     def compile_latex_remote(self, paper_dir: Path) -> None:
         """Upload paper/ to the Lambda instance, compile LaTeX, and download the PDF."""

@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     evolution_llm: str = Field(default="claude", alias="EVOLUTION_LLM")
     meta_review_llm: str = Field(default="claude", alias="META_REVIEW_LLM")
     supervisor_llm: str = Field(default="claude", alias="SUPERVISOR_LLM")
+    experiment_designer_llm: str = Field(default="claude", alias="EXPERIMENT_DESIGNER_LLM")
+    coding_llm: str = Field(default="claude", alias="CODING_LLM")
+    verdict_tribunal_llm: str = Field(default="claude", alias="VERDICT_TRIBUNAL_LLM")
+    visualization_llm: str = Field(default="claude", alias="VISUALIZATION_LLM")
+    paper_writer_llm: str = Field(default="claude", alias="PAPER_WRITER_LLM")
+    reproducibility_llm: str = Field(default="claude", alias="REPRODUCIBILITY_LLM")
 
     # -- Search & Tools -------------------------------------------------------
     search_enabled: bool = Field(default=True, alias="SEARCH_ENABLED")
@@ -77,6 +83,25 @@ class Settings(BaseSettings):
     top_k_hypotheses: int = Field(default=5, alias="TOP_K_HYPOTHESES")
     tournament_matches: int = Field(default=18, alias="TOURNAMENT_MATCHES")
     tournament_k_factor: int = Field(default=32, alias="TOURNAMENT_K_FACTOR")
+
+    # -- Experiment Phases ------------------------------------------------------
+    experiment_phase_i_timeout: int = Field(default=120, alias="EXPERIMENT_PHASE_I_TIMEOUT")
+    experiment_phase_ii_timeout: int = Field(default=600, alias="EXPERIMENT_PHASE_II_TIMEOUT")
+    experiment_phase_iii_timeout: int = Field(default=1800, alias="EXPERIMENT_PHASE_III_TIMEOUT")
+    experiment_phase_iv_timeout: int = Field(default=3600, alias="EXPERIMENT_PHASE_IV_TIMEOUT")
+    max_debug_retries: int = Field(default=3, alias="MAX_DEBUG_RETRIES")
+
+    # -- Statistical Analysis -------------------------------------------------
+    experiment_significance_level: float = Field(default=0.05, alias="EXPERIMENT_SIGNIFICANCE_LEVEL")
+    conformal_coverage: float = Field(default=0.95, alias="CONFORMAL_COVERAGE")
+
+    # -- Thompson Sampling Priors ---------------------------------------------
+    thompson_alpha_prior: float = Field(default=1.0, alias="THOMPSON_ALPHA_PRIOR")
+    thompson_beta_prior: float = Field(default=1.0, alias="THOMPSON_BETA_PRIOR")
+
+    # -- Paper Writing --------------------------------------------------------
+    paper_section_candidates: int = Field(default=3, alias="PAPER_SECTION_CANDIDATES")
+    paper_num_reviewers: int = Field(default=3, alias="PAPER_NUM_REVIEWERS")
 
     max_daily_budget_usd: float = Field(default=50.0, alias="MAX_DAILY_BUDGET_USD")
     max_job_timeout_min: int = Field(default=45, alias="MAX_JOB_TIMEOUT_MIN")

@@ -1,6 +1,6 @@
 from .coding import CodingAgent
 from .evolution import EvolutionAgent
-from .experiment_designer import ExperimentDesigner
+from .experiment_designer import ExperimentDesignerAgent
 from .generation import GenerationAgent
 from .novelty import compute_composite_scores, compute_novelty_distances, get_diverse_top_k
 from .lab_manager import LabManagerAgent
@@ -9,13 +9,16 @@ from .paper_writer import PaperWriterAgent
 from .proximity import ProximityAgent
 from .ranking import RankingAgent
 from .reflection import ReflectionAgent
+from .reproducibility import ReproducibilityAgent
 from .review_committee import ReviewCommittee
 from .supervisor import SupervisorAgent
+from .verdict_tribunal import VerdictTribunalAgent
+from .visualization import VisualizationAgent
 
 __all__ = [
     "CodingAgent",
     "EvolutionAgent",
-    "ExperimentDesigner",
+    "ExperimentDesignerAgent",
     "GenerationAgent",
     "LabManagerAgent",
     "MetaReviewAgent",
@@ -23,8 +26,11 @@ __all__ = [
     "ProximityAgent",
     "RankingAgent",
     "ReflectionAgent",
+    "ReproducibilityAgent",
     "ReviewCommittee",
     "SupervisorAgent",
+    "VerdictTribunalAgent",
+    "VisualizationAgent",
     "compute_composite_scores",
     "compute_novelty_distances",
     "get_diverse_top_k",

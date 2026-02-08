@@ -166,6 +166,114 @@ class MetaReview(BaseModel):
     research_contacts: List[str] = Field(default_factory=list)
 
 
+# ---------------------------------------------------------------------------
+# Post-supervisor pipeline models
+# ---------------------------------------------------------------------------
+
+
+class SuccessCriterion(BaseModel):
+    metric: str
+    threshold: float
+    direction: str = "higher_is_better"  # "higher_is_better" | "lower_is_better"
+
+
+class AblationComponent(BaseModel):
+    name: str
+    description: str
+    removable: bool = True
+
+
+class ExperimentDesign(BaseModel):
+    hypothesis_id: str
+    phase: int = 1  # I=pilot, II=main, III=ablation, IV=stress
+    success_criteria: List[SuccessCriterion] = Field(default_factory=list)
+    ablation_components: List[AblationComponent] = Field(default_factory=list)
+    datasets: List[str] = Field(default_factory=list)
+    baselines: List[str] = Field(default_factory=list)
+    seeds: List[int] = Field(default_factory=lambda: [1, 2, 3])
+    metrics: List[str] = Field(default_factory=list)
+    timeout_seconds: int = 120
+    command_template: str = "python experiment.py"
+
+
+class ComparisonResult(BaseModel):
+    baseline: str
+    candidate_mean: float
+    baseline_mean: float
+    p_value: float
+    effect_size: float
+    ci_lower: float
+    ci_upper: float
+    significant: bool
+
+
+class AblationResult(BaseModel):
+    component_removed: str
+    full_score: float
+    ablated_score: float
+    delta: float
+    relative_drop_pct: float
+
+
+class StatisticalAnalysis(BaseModel):
+    hypothesis_id: str
+    comparisons: List[ComparisonResult] = Field(default_factory=list)
+    ablations: List[AblationResult] = Field(default_factory=list)
+    conformal_lower: float = 0.0
+    conformal_upper: float = 0.0
+    conformal_coverage: float = 0.95
+    overall_significant: bool = False
+    summary: str = ""
+
+
+class TribunalArgument(BaseModel):
+    role: str  # "prosecution" | "defense"
+    argument: str
+    evidence: List[str] = Field(default_factory=list)
+    confidence: float = 0.0
+
+
+class JudgeVote(BaseModel):
+    judge_role: str  # "methodology" | "domain" | "statistics"
+    verdict: str  # "SUPPORTED" | "REFUTED" | "INCONCLUSIVE"
+    reasoning: str
+    confidence: float = 0.0
+
+
+class VerdictDeliberation(BaseModel):
+    hypothesis_id: str
+    prosecution: TribunalArgument
+    defense: TribunalArgument
+    judge_votes: List[JudgeVote] = Field(default_factory=list)
+    final_verdict: str = "INCONCLUSIVE"
+    dissenting_opinions: List[str] = Field(default_factory=list)
+    confidence: float = 0.0
+
+
+class SectionDraft(BaseModel):
+    section_name: str
+    content: str
+    trueskill_mu: float = 25.0
+    trueskill_sigma: float = 8.333
+
+
+class PeerReview(BaseModel):
+    reviewer_id: str
+    section_name: str
+    score: float  # 1-10
+    strengths: List[str] = Field(default_factory=list)
+    weaknesses: List[str] = Field(default_factory=list)
+    suggestions: List[str] = Field(default_factory=list)
+
+
+class PaperDraft(BaseModel):
+    sections: List[SectionDraft] = Field(default_factory=list)
+    reviews: List[PeerReview] = Field(default_factory=list)
+    bib_entries: List[str] = Field(default_factory=list)
+    figure_paths: List[str] = Field(default_factory=list)
+    revision_count: int = 0
+
+
 class ResearchState(BaseModel):
     goal: str
     constraints: Dict[str, Any] = Field(default_factory=dict)
@@ -180,3 +288,10 @@ class ResearchState(BaseModel):
     meta_review: Optional[MetaReview] = None
     supervisor_stats: Dict[str, Any] = Field(default_factory=dict)
     iteration: int = 0
+    # Post-supervisor pipeline state
+    experiment_designs: List[ExperimentDesign] = Field(default_factory=list)
+    statistical_analyses: List[StatisticalAnalysis] = Field(default_factory=list)
+    verdict_deliberations: List[VerdictDeliberation] = Field(default_factory=list)
+    paper_draft: Optional[PaperDraft] = None
+    figure_paths: List[str] = Field(default_factory=list)
+    thompson_state: Dict[str, Any] = Field(default_factory=dict)

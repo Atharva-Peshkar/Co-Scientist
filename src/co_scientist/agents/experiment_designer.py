@@ -428,3 +428,158 @@ class ExperimentDesigner:
             f"## References\n"
             + "\n".join(f"- {c}" for c in hypothesis.citations[:10])
         )
+
+
+# ---------------------------------------------------------------------------
+# Post-supervisor experiment design agent (structured ExperimentDesign output)
+# ---------------------------------------------------------------------------
+
+from co_scientist.memory import ContextMemory
+from co_scientist.models import AblationComponent, ExperimentDesign, SuccessCriterion
+
+_PHASE_TIMEOUTS = {1: 120, 2: 600, 3: 1800, 4: 3600}
+
+
+class ExperimentDesignerAgent:
+    """Designs structured experiments for hypotheses (post-supervisor pipeline)."""
+
+    def __init__(
+        self,
+        llm: LLMProvider,
+        tools: Optional[List[ToolDef]] = None,
+        memory: Optional[ContextMemory] = None,
+    ) -> None:
+        self.llm = llm
+        self.tools = tools or []
+        self.memory = memory
+
+    def design(
+        self,
+        hypothesis: Hypothesis,
+        constraints: Optional[Dict[str, Any]] = None,
+        phase: int = 1,
+    ) -> ExperimentDesign:
+        constraints_text = ""
+        if constraints:
+            if "text" in constraints and len(constraints) == 1:
+                constraints_text = str(constraints["text"])
+            else:
+                constraints_text = "\n".join(f"- {k}: {v}" for k, v in constraints.items())
+
+        prompt = (
+            f"Design an experiment for the following hypothesis.\n\n"
+            f"Hypothesis: {hypothesis.title}\n"
+            f"Description: {hypothesis.description}\n"
+            f"Proposal: {hypothesis.proposal}\n"
+            f"Current Phase: {phase} (I=pilot, II=main, III=ablation, IV=stress)\n"
+            f"Constraints: {constraints_text or 'None'}\n\n"
+            "Return JSON with:\n"
+            "- success_criteria: list of {metric, threshold, direction} objects\n"
+            "- ablation_components: list of {name, description, removable} objects\n"
+            "- datasets: list of dataset names to evaluate on\n"
+            "- baselines: list of baseline model names to compare against\n"
+            "- seeds: list of random seeds (3-5)\n"
+            "- metrics: list of metric names to track\n"
+            "- command_template: the command to run the experiment\n"
+        )
+
+        try:
+            data = self.llm.json(
+                system="You design rigorous, reproducible ML experiments.",
+                prompt=prompt,
+                tools=self.tools if self.tools else None,
+                schema_hint={
+                    "success_criteria": [{"metric": "top1", "threshold": 0.5, "direction": "higher_is_better"}],
+                    "ablation_components": [{"name": "component", "description": "desc", "removable": True}],
+                    "datasets": ["cifar10"],
+                    "baselines": ["candidate", "small_cnn"],
+                    "seeds": [1, 2, 3],
+                    "metrics": ["top1", "params", "macs"],
+                    "command_template": "python experiment.py",
+                },
+            )
+            return self._parse_design(data, hypothesis.id, phase)
+        except Exception as exc:
+            logger.warning("ExperimentDesignerAgent failed for %s: %s", hypothesis.title[:40], exc)
+            return self._fallback_design(hypothesis.id, phase)
+
+    def design_batch(
+        self,
+        hypotheses: List[Hypothesis],
+        constraints: Optional[Dict[str, Any]] = None,
+        phase: int = 1,
+    ) -> List[ExperimentDesign]:
+        return [self.design(h, constraints=constraints, phase=phase) for h in hypotheses]
+
+    def _parse_design(self, data: Dict[str, Any], hypothesis_id: str, phase: int) -> ExperimentDesign:
+        criteria = []
+        for sc in data.get("success_criteria", []):
+            if isinstance(sc, dict):
+                criteria.append(SuccessCriterion(
+                    metric=str(sc.get("metric", "top1")),
+                    threshold=float(sc.get("threshold", 0.5)),
+                    direction=str(sc.get("direction", "higher_is_better")),
+                ))
+        if not criteria:
+            criteria = [SuccessCriterion(metric="top1", threshold=0.5)]
+
+        ablations = []
+        for ac in data.get("ablation_components", []):
+            if isinstance(ac, dict):
+                ablations.append(AblationComponent(
+                    name=str(ac.get("name", "")),
+                    description=str(ac.get("description", "")),
+                    removable=bool(ac.get("removable", True)),
+                ))
+
+        from co_scientist.agents.coding import ALLOWED_BASELINES, _normalize_baseline_name
+        datasets = [str(d) for d in data.get("datasets", ["cifar10"]) if d]
+        baselines = []
+        for b in data.get("baselines", ["candidate", "small_cnn"]):
+            normalized = _normalize_baseline_name(str(b))
+            if normalized and normalized not in baselines:
+                baselines.append(normalized)
+        if "candidate" not in baselines:
+            baselines.insert(0, "candidate")
+        if len(set(baselines)) < 2:
+            baselines.append("small_cnn")
+
+        seeds = []
+        for s in data.get("seeds", [1, 2, 3]):
+            try:
+                seeds.append(int(s))
+            except (ValueError, TypeError):
+                pass
+        if not seeds:
+            seeds = [1, 2, 3]
+
+        metrics = [str(m) for m in data.get("metrics", ["top1"]) if m]
+        cmd = str(data.get("command_template", "python experiment.py"))
+
+        return ExperimentDesign(
+            hypothesis_id=hypothesis_id,
+            phase=phase,
+            success_criteria=criteria,
+            ablation_components=ablations,
+            datasets=datasets,
+            baselines=baselines,
+            seeds=seeds,
+            metrics=metrics,
+            timeout_seconds=_PHASE_TIMEOUTS.get(phase, 600),
+            command_template=cmd,
+        )
+
+    @staticmethod
+    def _fallback_design(hypothesis_id: str, phase: int) -> ExperimentDesign:
+        return ExperimentDesign(
+            hypothesis_id=hypothesis_id,
+            phase=phase,
+            success_criteria=[SuccessCriterion(metric="top1", threshold=0.5)],
+            ablation_components=[],
+            datasets=["cifar10"],
+            baselines=["candidate", "small_cnn"],
+            seeds=[1, 2, 3] if phase <= 2 else [1, 2, 3, 4, 5],
+            metrics=["top1", "params", "macs", "latency_cpu"],
+            timeout_seconds=_PHASE_TIMEOUTS.get(phase, 600),
+            command_template="python experiment.py",
+        )

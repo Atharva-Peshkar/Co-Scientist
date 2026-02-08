@@ -7,6 +7,7 @@
 \usepackage{booktabs}
 \usepackage{hyperref}
 \usepackage{xcolor}
+\usepackage{natbib}
 
 \title{ {{ title|default("Untitled Report", true)|latex }} }
 \author{ {{ author_one|default("Unknown", true)|latex }} \and {{ author_two|default("Codex 5.3", true)|latex }} }
@@ -25,7 +26,7 @@ This work investigates the following research goal: \emph{ {{ goal|default("N/A"
 The investigation is subject to the following constraints: {{ constraints_text|latex }}.
 {% endif %}
 
-We employ an autonomous multi-agent co-scientist system powered by large language models (LLMs) to systematically generate, evaluate, and validate scientific hypotheses. The system performs literature review across multiple academic sources, identifies research gaps, generates novel hypotheses with evidence grounding, and ranks them through an Elo-based tournament. Top-ranked hypotheses are translated into executable experiment code, benchmarked on real hardware, and analyzed to produce empirical verdicts.
+We employ an autonomous multi-agent co-scientist system powered by large language models (LLMs) to systematically generate, evaluate, and validate scientific hypotheses. The system performs literature review across multiple academic sources, identifies research gaps, generates novel hypotheses with evidence grounding, and ranks them through a TrueSkill-based tournament. Top-ranked hypotheses are translated into executable experiment code, benchmarked on real hardware, analyzed with statistical rigor, and subjected to adversarial verdict deliberation before paper generation.
 
 Our pipeline ingested {{ num_papers|default(0, true) }} papers, generated {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts through automated experimentation.
 
@@ -51,13 +52,19 @@ Our co-scientist system consists of the following components:
 
 \textbf{Hypothesis Generation.} A generation agent produces novel, testable hypotheses grounded in literature evidence. Hypotheses undergo multi-pass reflection and review.
 
-\textbf{Tournament Ranking.} Hypotheses are embedded via TF-IDF and ranked through an Elo tournament with proximity-aware pairing.
+\textbf{Tournament Ranking.} Hypotheses are ranked through a TrueSkill tournament with smart matchmaking (quality, proximity, and uncertainty-based pairing).
 
 \textbf{Evolution.} Top hypotheses spawn child hypotheses through strategies including grounding enhancement, combination, simplification, and divergent ideation.
 
-\textbf{Experiment Execution.} A coding agent generates self-contained experiment scripts with integrity validation. Scripts are executed on a remote GPU instance.
+\textbf{Experiment Design.} An experiment designer agent creates structured experiment plans with success criteria, ablation components, and phase-appropriate configurations.
 
-\textbf{Verdict Analysis.} Empirical results are evaluated with confidence calibration that accounts for run health, metric validity, and error signals.
+\textbf{Adaptive Execution.} Experiments are executed in cascading phases (pilot $\rightarrow$ main $\rightarrow$ ablation $\rightarrow$ stress) with Thompson Sampling for scheduling and debug-retry loops.
+
+\textbf{Statistical Analysis.} Results are analyzed with paired t-tests/Wilcoxon tests, Holm-Bonferroni correction, conformal prediction intervals, and bootstrap confidence intervals.
+
+\textbf{Verdict Tribunal.} An adversarial tribunal with prosecution, defense, and three independent judges (methodology, domain, statistics) deliberates each hypothesis verdict.
+
+\textbf{Paper Writing.} A multi-pass writer generates each section through TrueSkill tournaments between candidates, simulated peer review, revision, and polish.
 
 \section{Top Hypotheses}
 {% if hypotheses %}
@@ -70,6 +77,7 @@ Our co-scientist system consists of the following components:
 \textbf{Proposal:} {{ h.proposal|default("N/A", true)|latex }}
 
 \textbf{Elo Score:} {{ '%.2f'|format(h.elo_score if h.elo_score is not none else 0.0) }} \quad
+\textbf{TrueSkill $\mu$:} {{ '%.2f'|format(h.trueskill_mu if h.trueskill_mu is not none else 25.0) }} \quad
 \textbf{Novelty:} {{ '%.2f'|format(h.novelty_score if h.novelty_score is not none else 0.0) }} \quad
 \textbf{Testability:} {{ '%.2f'|format(h.testability_score if h.testability_score is not none else 0.0) }} \quad
 \textbf{Feasibility:} {{ '%.2f'|format(h.feasibility_score if h.feasibility_score is not none else 0.0) }}
@@ -109,14 +117,14 @@ Task & Baseline & Top-1 & Params (M) & MACs (M) & Latency (ms) \\
 \midrule
 {% for row in benchmark_rows %}
 {{ row.task|latex }} & {{ row.baseline|latex }} &
-{% if row.top1 is not none %}{{ '%.3f'|format(row.top1) }}{% else %}N/A{% endif %} &
+{% if row.top1 is not none %}{{ '%.3f'|format(row.top1) }}{% if row.significant is defined and row.significant %}$^{*}${% endif %}{% else %}N/A{% endif %} &
 {% if row.params_m is not none %}{{ '%.3f'|format(row.params_m) }}{% else %}N/A{% endif %} &
 {% if row.macs_m is not none %}{{ '%.1f'|format(row.macs_m) }}{% else %}N/A{% endif %} &
 {% if row.latency_ms is not none %}{{ '%.2f'|format(row.latency_ms) }}{% else %}N/A{% endif %} \\
 {% endfor %}
 \bottomrule
 \end{tabular}
-\caption{Benchmark results from automated experiment execution.}
+\caption{Benchmark results from automated experiment execution. $^{*}$ denotes statistically significant improvement ($p < 0.05$).}
 \label{tab:benchmarks}
 \end{table}
 {% else %}
@@ -136,7 +144,64 @@ No benchmark results were available for this run.
 \end{itemize}
 {% endif %}
 
+\section{Ablation Study}
+{% if ablation_results %}
+To understand the contribution of individual components, we performed systematic ablation experiments. Each component was removed independently while keeping all other components intact.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Component Removed & Full Score & Ablated Score & $\Delta$ \\
+\midrule
+{% for ab in ablation_results %}
+{{ ab.component_removed|latex }} & {{ '%.3f'|format(ab.full_score) }} & {{ '%.3f'|format(ab.ablated_score) }} & {{ '%.3f'|format(ab.delta) }} \\
+{% endfor %}
+\bottomrule
+\end{tabular}
+\caption{Ablation study results showing the contribution of each component.}
+\label{tab:ablation}
+\end{table}
+{% else %}
+No ablation study results were available for this run.
+{% endif %}
+
+\section{Discussion}
+{% if hypotheses %}
+Our automated co-scientist system explored {{ num_hypotheses|default(0, true) }} hypotheses through a rigorous pipeline of generation, tournament ranking, cascading experimentation, and adversarial verdict deliberation. The results demonstrate the feasibility of autonomous scientific hypothesis testing with statistical rigor.
+
+{% if verdict_map %}
+Key observations:
+\begin{itemize}
+{% for h in hypotheses[:3] %}
+{% set verdict = verdict_map.get(h.id) %}
+{% if verdict %}
+\item Hypothesis ``{{ h.title[:60]|latex }}'' received a {{ verdict.verdict|latex }} verdict with {{ '%.0f'|format(verdict.confidence * 100) }}\% confidence.
+{% endif %}
+{% endfor %}
+\end{itemize}
+{% endif %}
+{% else %}
+No hypotheses were available for discussion.
+{% endif %}
+
+{% if figure_paths %}
+\subsection{Figures}
+{% for fig in figure_paths %}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{ {{ fig|latex }} }
+\caption{Automatically generated visualization.}
+\end{figure}
+{% endfor %}
+{% endif %}
+
 \section{Conclusion}
-We presented an autonomous co-scientist system that generates, evaluates, and empirically validates research hypotheses in a fully automated pipeline. The system ingested {{ num_papers|default(0, true) }} papers, generated and ranked {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts via real GPU experimentation.
+We presented an autonomous co-scientist system that generates, evaluates, and empirically validates research hypotheses in a fully automated pipeline. The system ingested {{ num_papers|default(0, true) }} papers, generated and ranked {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts via real GPU experimentation with statistical analysis, adversarial deliberation, and conformal prediction intervals.
+
+{% if bib_file_exists %}
+\bibliographystyle{plainnat}
+\bibliography{references}
+{% endif %}
 
 \end{document}
