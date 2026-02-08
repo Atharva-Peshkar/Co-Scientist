@@ -323,7 +323,11 @@ class ResearchIngestionService:
         for t in tokens:
             if len(out) >= max_terms:
                 break
-            if len(t) < 3:
+            if len(t) < 2:
+                continue
+            # Keep important 2-char technical acronyms
+            _SHORT_KEEP = {"ai", "ml", "cv", "3d", "2d", "ar", "vr", "mr", "ct", "ir"}
+            if len(t) == 2 and t not in _SHORT_KEEP:
                 continue
             if t in ResearchIngestionService._STOPWORDS:
                 continue

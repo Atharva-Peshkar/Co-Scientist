@@ -341,6 +341,27 @@ class RankingAgent:
         top_ids = {h.id for h in scored[:top_cutoff]}
         return "multi-turn" if a.id in top_ids and b.id in top_ids else "single-turn"
 
+    @staticmethod
+    def _format_hypothesis_for_debate(h: Hypothesis, round_info: str) -> str:
+        """Build rich context for tournament debates."""
+        parts = [
+            round_info,
+            f"Title: {h.title}",
+            f"Description: {h.description}",
+            f"Proposal: {h.proposal}",
+            f"Scores: novelty={h.novelty_score:.2f}, testability={h.testability_score:.2f}, feasibility={h.feasibility_score:.2f}",
+            f"TrueSkill: \u03bc={h.trueskill_mu:.1f}, \u03c3={h.trueskill_sigma:.2f}",
+            f"Novelty distance: {h.novelty_distance:.2f}",
+        ]
+        if h.critique:
+            parts.append(f"Critique: {h.critique[:300]}")
+        if h.evidence:
+            evidence_lines = [f"  - {e.claim} (confidence: {e.confidence:.2f})" for e in h.evidence[:3]]
+            parts.append("Evidence:\n" + "\n".join(evidence_lines))
+        if h.known_failures:
+            parts.append("Known failures: " + "; ".join(h.known_failures[:3]))
+        return "\n".join(parts)
+
     def _judge_match(
         self, a: Hypothesis, b: Hypothesis, debate_depth: str
     ) -> Tuple[str, bool, str, float, dict]:
@@ -350,21 +371,10 @@ class RankingAgent:
         rationales: List[str] = []
 
         for round_idx in range(rounds):
+            round_info = f"Round {round_idx + 1}/{rounds}"
             judgment = self.llm.judge_pair(
-                hypothesis_a=(
-                    f"Round {round_idx + 1}/{rounds}\n"
-                    f"{a.title}\n{a.description}\n{a.proposal}\n"
-                    f"Scores: novelty={a.novelty_score:.2f}, "
-                    f"testability={a.testability_score:.2f}, "
-                    f"feasibility={a.feasibility_score:.2f}"
-                ),
-                hypothesis_b=(
-                    f"Round {round_idx + 1}/{rounds}\n"
-                    f"{b.title}\n{b.description}\n{b.proposal}\n"
-                    f"Scores: novelty={b.novelty_score:.2f}, "
-                    f"testability={b.testability_score:.2f}, "
-                    f"feasibility={b.feasibility_score:.2f}"
-                ),
+                hypothesis_a=self._format_hypothesis_for_debate(a, round_info),
+                hypothesis_b=self._format_hypothesis_for_debate(b, round_info),
                 debate_depth=debate_depth,
             )
             winner = str(judgment.get("winner", "A")).strip().upper()

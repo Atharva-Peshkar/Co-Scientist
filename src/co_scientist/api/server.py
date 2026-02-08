@@ -10,7 +10,7 @@ import queue
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
@@ -41,6 +41,26 @@ active_connections: Dict[str, List[WebSocket]] = {}
 
 # Store run states
 runs: Dict[str, dict] = {}
+
+# Expert-in-the-loop: pending items from the API
+_pending_feedback: Dict[str, List[str]] = {}
+_pending_hypotheses: Dict[str, List[dict]] = {}
+_pending_goal_refinements: Dict[str, str] = {}
+
+
+def get_pending_expert_input(run_id: str) -> Dict[str, Any]:
+    """Retrieve and clear any pending expert input for a run.
+
+    Called by the supervisor at the start of each iteration to consume
+    queued feedback, hypotheses, and goal refinements injected via the
+    REST API while the pipeline is running.
+    """
+    result: Dict[str, Any] = {
+        "feedback": _pending_feedback.pop(run_id, []),
+        "hypotheses": _pending_hypotheses.pop(run_id, []),
+        "goal_refinement": _pending_goal_refinements.pop(run_id, None),
+    }
+    return result
 
 
 class ResearchRequest(BaseModel):
@@ -216,6 +236,60 @@ async def get_paper(run_id: str):
             if candidate.exists():
                 return FileResponse(str(candidate), media_type="application/pdf", filename="co_scientist_paper.pdf")
     raise HTTPException(status_code=404, detail="Paper PDF not found")
+
+
+# ---------------------------------------------------------------------------
+# Expert-in-the-loop endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/api/run/{run_id}/feedback")
+async def inject_feedback(run_id: str, body: dict):
+    """Inject expert feedback mid-run. Stored and picked up by the supervisor
+    at the start of its next iteration so all agents can incorporate it."""
+    feedback_text = body.get("feedback", "")
+    if not feedback_text:
+        raise HTTPException(status_code=400, detail="feedback field required")
+    _pending_feedback.setdefault(run_id, []).append(feedback_text)
+    logger.info("Expert feedback queued for run %s: %s", run_id, feedback_text[:120])
+    return {"status": "ok", "message": "Feedback queued for next supervisor iteration"}
+
+
+@app.post("/api/run/{run_id}/hypothesis")
+async def inject_hypothesis(run_id: str, body: dict):
+    """Inject a scientist's own hypothesis into the tournament.
+
+    The hypothesis will be added to the research state at the start of
+    the next supervisor iteration and will participate in ranking,
+    reflection, and evolution like any LLM-generated hypothesis.
+    """
+    title = body.get("title", "")
+    if not title:
+        raise HTTPException(status_code=400, detail="title field required")
+    hyp_data = {
+        "title": title,
+        "description": body.get("description", ""),
+        "rationale": body.get("rationale", "Expert-provided hypothesis"),
+        "proposal": body.get("proposal", ""),
+    }
+    _pending_hypotheses.setdefault(run_id, []).append(hyp_data)
+    logger.info("Expert hypothesis queued for run %s: %s", run_id, title[:80])
+    return {"status": "ok", "message": "Hypothesis queued for next supervisor iteration"}
+
+
+@app.post("/api/run/{run_id}/refine-goal")
+async def refine_goal(run_id: str, body: dict):
+    """Refine the research goal mid-run.
+
+    The new goal replaces the existing one at the start of the next
+    supervisor iteration, causing all subsequent agent calls to work
+    towards the updated research direction.
+    """
+    new_goal = body.get("goal", "")
+    if not new_goal:
+        raise HTTPException(status_code=400, detail="goal field required")
+    _pending_goal_refinements[run_id] = new_goal
+    logger.info("Goal refinement queued for run %s: %s", run_id, new_goal[:120])
+    return {"status": "ok", "message": "Goal refinement queued for next supervisor iteration"}
 
 
 @app.delete("/api/run/{run_id}")

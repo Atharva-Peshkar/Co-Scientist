@@ -44,6 +44,37 @@ class SupervisorAgent:
         self.settings = settings
 
     # ------------------------------------------------------------------
+    # Research plan parsing (Paper Section 3.2)
+    # ------------------------------------------------------------------
+
+    def _parse_research_plan(self, state: ResearchState) -> None:
+        """Parse the research goal into structured evaluation criteria (Paper Section 3.2)."""
+        result = self.llm.json(
+            system="You are a research planning specialist. Parse the given research goal into a structured research plan.",
+            prompt=f"Research goal: {state.goal}\n\nConstraints provided: {json.dumps(state.constraints, default=str)}\n\n"
+                   "Extract a structured research plan with the following fields:\n"
+                   "1. domain: The primary research domain (e.g., 'biology', 'cs_ml', 'social_science', 'physics', 'general')\n"
+                   "2. evaluation_criteria: List of criteria for evaluating hypotheses (e.g., ['novelty', 'feasibility', 'clinical_relevance'])\n"
+                   "3. constraints: List of specific constraints (e.g., ['must use publicly available datasets', 'budget under $1000'])\n"
+                   "4. preferences: List of preferences (e.g., ['prefer methods with strong theoretical grounding'])\n"
+                   "5. key_terms: List of 5-10 important technical terms for this research area\n"
+                   "6. success_criteria: What would constitute a successful outcome\n"
+                   "Return JSON.",
+            schema_hint={
+                "domain": "string",
+                "evaluation_criteria": ["string"],
+                "constraints": ["string"],
+                "preferences": ["string"],
+                "key_terms": ["string"],
+                "success_criteria": "string",
+            },
+        )
+        # Store in context memory so all agents can access it
+        self.memory.write("research_plan", result)
+        logger.info("Research plan parsed: domain=%s, criteria=%s",
+                     result.get("domain", "unknown"), result.get("evaluation_criteria", []))
+
+    # ------------------------------------------------------------------
     # Main loop
     # ------------------------------------------------------------------
 
@@ -70,6 +101,9 @@ class SupervisorAgent:
         Returns:
             The updated :class:`ResearchState` after all iterations complete.
         """
+        # Parse research plan from goal (Section 3.2)
+        self._parse_research_plan(state)
+
         max_iter = self.settings.max_iterations
         logger.info(
             "Supervisor: starting research loop (max_iterations=%d, goal=%s)",
@@ -79,6 +113,9 @@ class SupervisorAgent:
         for iteration in range(max_iter):
             state.iteration = iteration
             logger.info("=== Supervisor iteration %d / %d ===", iteration + 1, max_iter)
+
+            # 0. Check for expert-in-the-loop input (Paper Section 3.4)
+            self._process_expert_input(state)
 
             # 1. Calculate statistics
             stats = self._calculate_statistics(state)
@@ -147,6 +184,66 @@ class SupervisorAgent:
             state.iteration + 1, len(state.hypotheses),
         )
         return state
+
+    # ------------------------------------------------------------------
+    # Expert-in-the-loop (Paper Section 3.4)
+    # ------------------------------------------------------------------
+
+    def _process_expert_input(self, state: ResearchState) -> None:
+        """Check for and process any expert-in-the-loop input.
+
+        The API server writes pending feedback, hypotheses, and goal
+        refinements to module-level dicts.  This method reads the run_id
+        from context memory, retrieves pending items via the API helper,
+        and applies them to the current research state so subsequent
+        agent calls can incorporate them.
+        """
+        run_id = self.memory.read("run_id", default=None)
+        if not run_id:
+            return
+
+        try:
+            from co_scientist.api.server import get_pending_expert_input
+            expert_input = get_pending_expert_input(run_id)
+        except Exception as exc:
+            logger.debug("Could not retrieve expert input: %s", exc)
+            return
+
+        # -- Process feedback ------------------------------------------------
+        feedback_list = expert_input.get("feedback", [])
+        if feedback_list:
+            combined = "\n".join(f"- {f}" for f in feedback_list)
+            logger.info("Expert feedback received:\n%s", combined[:300])
+            # Append to meta-review feedback so ALL agents see it
+            existing = self.memory.read("meta_review_feedback", default="") or ""
+            self.memory.write(
+                "meta_review_feedback",
+                existing + f"\n\n## Expert Feedback (iteration {state.iteration})\n{combined}",
+            )
+
+        # -- Process injected hypotheses -------------------------------------
+        hyp_list = expert_input.get("hypotheses", [])
+        for hyp_data in hyp_list:
+            new_hyp = Hypothesis(
+                title=hyp_data.get("title", "Expert hypothesis"),
+                description=hyp_data.get("description", ""),
+                rationale=hyp_data.get("rationale", "Expert-provided"),
+                proposal=hyp_data.get("proposal", ""),
+                generation_mode="expert_injected",
+                created_iteration=state.iteration,
+            )
+            state.hypotheses.append(new_hyp)
+            logger.info("Expert hypothesis injected: %s", new_hyp.title[:60])
+
+        # -- Process goal refinement -----------------------------------------
+        new_goal = expert_input.get("goal_refinement")
+        if new_goal:
+            logger.info(
+                "Goal refined by expert: %s -> %s",
+                state.goal[:60], new_goal[:60],
+            )
+            state.goal = new_goal
+            self.memory.write("goal_refined", True)
 
     # ------------------------------------------------------------------
     # Statistics
@@ -386,6 +483,7 @@ class SupervisorAgent:
                 hypothesis=hyp,
                 papers=state.papers,
                 constraints=state.constraints,
+                state=state,
             )
             state.reviews.append(review)
             hyp.status = HypothesisStatus.REVIEWED

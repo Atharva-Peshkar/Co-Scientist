@@ -223,12 +223,28 @@ class PipelineNodes:
 
         self.lab = LabManagerAgent(settings)
 
-        # -- Review Committee (upstream PI agent review system) --
+        # -- Experiment Designer (PI Agent) + Review Committee --
+        self.experiment_designer = ExperimentDesigner(
+            self.default_llm,
+            _get_tools("experiment_designer"),
+        )
+
+        # Create OpenAI provider for committee if key available
+        openai_provider = None
+        if settings.openai_api_key:
+            from co_scientist.llm.providers import OpenAIProvider
+            openai_provider = OpenAIProvider(
+                model=settings.openai_model,
+                api_key=settings.openai_api_key,
+                max_output_tokens=settings.openai_max_output_tokens,
+                temperature=settings.openai_temperature,
+            )
+
         self.review_committee = ReviewCommittee(
             claude_provider=self.claude_provider,
             gemini_provider=self.gemini_provider,
-            openai_provider=None,
-            tools=_get_tools("generation"),
+            openai_provider=openai_provider,
+            tools=_get_tools("experiment_designer"),
         )
 
         # -- Ingestion --
@@ -418,10 +434,12 @@ class PipelineNodes:
         state = self._get_state(gs)
 
         # Create memory for this run
-
         run_dir = Path(gs["run_dir"])
         memory = ContextMemory(run_dir)
         self._memory = memory
+
+        # Store run_id so the supervisor can match pending expert input
+        memory.write("run_id", gs["run_id"])
 
         # Set memory on all agents that support it
         self.generation.memory = memory
@@ -467,7 +485,7 @@ class PipelineNodes:
         # Get top hypothesis by composite score (or TrueSkill if no composite)
         top = sorted(
             state.hypotheses,
-            key=lambda h: h.composite_score if h.composite_score else
+            key=lambda h: h.composite_score if h.composite_score != 0.0 else
             conservative_score(h.trueskill_mu, h.trueskill_sigma),
             reverse=True,
         )

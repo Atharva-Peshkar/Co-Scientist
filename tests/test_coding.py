@@ -17,7 +17,7 @@ class DummyLLM:
             "command_matrix": ["python experiment.py"],
         }
 
-    def text(self, system: str, prompt: str):
+    def text(self, system: str = "", prompt: str = "", **kwargs):
         _ = (system, prompt)
         return (
             "import argparse\n"

@@ -80,9 +80,16 @@ class MetaReviewAgent:
             A populated :class:`MetaReview` instance.
         """
         # --- Build shared context fragments for the prompts ---------------
+        from co_scientist.agents.ranking import conservative_score
         hyp_text = "\n".join(
-            f"- {h.title} (Elo={h.elo_score:.1f}, gen_mode={h.generation_mode})"
-            for h in sorted(hypotheses, key=lambda x: x.elo_score, reverse=True)[:10]
+            f"- {h.title} (μ={h.trueskill_mu:.1f}, σ={h.trueskill_sigma:.2f}, "
+            f"cs={conservative_score(h.trueskill_mu, h.trueskill_sigma):.1f}, "
+            f"novelty={h.novelty_distance:.2f}, mode={h.generation_mode})"
+            for h in sorted(
+                hypotheses,
+                key=lambda x: conservative_score(x.trueskill_mu, x.trueskill_sigma),
+                reverse=True,
+            )[:10]
         )
         review_text = "\n".join(
             f"- [{r.hypothesis_id[:8]}] {r.full_review.verdict}: {r.full_review.summary}"

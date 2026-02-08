@@ -146,8 +146,9 @@ class EvolutionAgent:
             # Pick a partner (the next top hypothesis, wrapping around)
             partner = top[(idx + 1) % len(top)] if len(top) > 1 else parent
 
-            # Cycle through the six strategies
-            strategy_name = self.STRATEGIES[idx % len(self.STRATEGIES)]
+            # Select strategy based on the parent's weaknesses from its review
+            review_for_parent = review_map.get(parent.id)
+            strategy_name = self._select_strategy(parent, review_for_parent)
 
             logger.info(
                 "Evolving child %d/%d: strategy=%s, parent=%s",
@@ -382,6 +383,36 @@ class EvolutionAgent:
             constraints=constraints,
         )
         return self._llm_call(system, prompt, use_tools=True)
+
+    # ------------------------------------------------------------------
+    # Smart strategy selection
+    # ------------------------------------------------------------------
+
+    def _select_strategy(self, parent: Hypothesis, review: Optional[ReviewBundle]) -> str:
+        """Select the best evolution strategy based on the parent's weaknesses."""
+        if review is None:
+            return self.STRATEGIES[0]  # default to grounding_enhancement
+
+        # Analyze review to identify primary weakness
+        issues = review.full_review.issues + review.deep_verification.issues
+        risk_flags = review.full_review.risk_flags
+        issues_text = " ".join(issues).lower()
+        flags_text = " ".join(risk_flags).lower()
+
+        # Match strategy to weakness
+        if any(kw in issues_text or kw in flags_text for kw in ["evidence", "grounding", "citation", "unsupported", "no_evidence"]):
+            return "grounding_enhancement"
+        if any(kw in issues_text or kw in flags_text for kw in ["feasib", "practical", "cost", "resource", "impractical"]):
+            return "feasibility_improvement"
+        if any(kw in issues_text or kw in flags_text for kw in ["novelty", "incremental", "known", "already", "low_novelty"]):
+            return "out_of_box"
+        if any(kw in issues_text or kw in flags_text for kw in ["complex", "convolut", "overcomplicated", "unclear"]):
+            return "simplification"
+        if any(kw in issues_text or kw in flags_text for kw in ["narrow", "limited", "scope"]):
+            return "combination"
+
+        # No specific weakness matched -- use inspiration for creative exploration
+        return "inspiration"
 
     # ------------------------------------------------------------------
     # Internal helpers

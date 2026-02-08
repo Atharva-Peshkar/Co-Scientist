@@ -77,6 +77,18 @@ class ContextMemory:
                 f"{overview}"
             )
 
+        # Research plan (Paper Section 3.2)
+        research_plan: Any = self.read("research_plan")
+        if research_plan and isinstance(research_plan, dict):
+            plan_lines = ["## Research Plan"]
+            plan_lines.append(f"Domain: {research_plan.get('domain', 'unknown')}")
+            plan_lines.append(f"Evaluation criteria: {', '.join(research_plan.get('evaluation_criteria', []))}")
+            plan_lines.append(f"Constraints: {', '.join(research_plan.get('constraints', []))}")
+            plan_lines.append(f"Preferences: {', '.join(research_plan.get('preferences', []))}")
+            plan_lines.append(f"Key terms: {', '.join(research_plan.get('key_terms', []))}")
+            plan_lines.append(f"Success criteria: {research_plan.get('success_criteria', 'Not specified')}")
+            sections.append("\n".join(plan_lines))
+
         # Supervisor statistics
         stats: Optional[Dict[str, Any]] = self.read("supervisor_stats")
         if stats:

@@ -24,15 +24,18 @@ class ClaudeClient:
 
     def text(
         self,
-        prompt: str,
-        system: str,
+        prompt: str = "",
+        system: str = "",
         temperature_override: Optional[float] = None,
         force_json: bool = False,
         max_output_tokens_override: Optional[int] = None,
+        max_tokens: Optional[int] = None,
+        **kwargs: Any,
     ) -> str:
-        max_tokens = (
-            max_output_tokens_override
-            if max_output_tokens_override is not None
+        _budget = max_output_tokens_override or max_tokens
+        effective_max_tokens = (
+            _budget
+            if _budget is not None
             else self.max_output_tokens
         )
         temp = temperature_override if temperature_override is not None else self.temperature
@@ -45,7 +48,7 @@ class ClaudeClient:
 
         payload: Dict[str, Any] = {
             "model": self.model,
-            "max_tokens": max_tokens,
+            "max_tokens": effective_max_tokens,
             "system": system,
             "messages": messages,
         }
