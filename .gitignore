@@ -16,3 +16,4 @@ node_modules/
 .vite/
 frontend/node_modules/
 frontend/dist/
+nul
