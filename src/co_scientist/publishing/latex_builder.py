@@ -86,9 +86,14 @@ class LatexBuilder:
                 baseline = getattr(comp, "baseline", "unknown")
                 cand_mean = getattr(comp, "candidate_mean", 0.0)
                 bl_mean = getattr(comp, "baseline_mean", 0.0)
+                # Skip degenerate entries where both are 0
+                if cand_mean == 0.0 and bl_mean == 0.0:
+                    continue
                 delta = cand_mean - bl_mean
+                # Get hypothesis ID for labeling
+                h_id = getattr(a, "hypothesis_id", "")[:8]
                 ablation_results.append({
-                    "component_removed": f"Replace candidate with {baseline}",
+                    "component_removed": f"{h_id}: candidate vs {baseline}",
                     "full_score": cand_mean,
                     "ablated_score": bl_mean,
                     "delta": delta,
@@ -127,11 +132,21 @@ class LatexBuilder:
                 if m_base:
                     baseline = m_base.group(1)
 
-                top1 = value.get("top1") if isinstance(value.get("top1"), (int, float)) else None
-                if top1 is None:
-                    top1 = value.get("accuracy") if isinstance(value.get("accuracy"), (int, float)) else None
+                # Try multiple metric name variants (LLM-generated code uses different names)
+                top1 = None
+                for k in ("top1", "accuracy", "test_accuracy", "val_accuracy", "acc"):
+                    v = value.get(k)
+                    if isinstance(v, (int, float)) and v > 0:
+                        top1 = float(v)
+                        break
 
-                params = value.get("params") if isinstance(value.get("params"), (int, float)) else None
+                params = None
+                for k in ("params", "parameter_count", "num_params", "total_params"):
+                    v = value.get(k)
+                    if isinstance(v, (int, float)) and v > 0:
+                        params = float(v)
+                        break
+
                 macs = value.get("macs") if isinstance(value.get("macs"), (int, float)) else None
                 latency = value.get("latency_cpu") if isinstance(value.get("latency_cpu"), (int, float)) else None
 

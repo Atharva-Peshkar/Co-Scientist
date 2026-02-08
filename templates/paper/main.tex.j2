@@ -60,6 +60,21 @@ Our pipeline ingested {{ num_papers|default(0, true) }} papers, generated {{ num
 
 {% if figure_paths %}
 {% for fig in figure_paths %}
+{% if 'pipeline_arch' in fig %}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{ {{- fig -}} }
+\vspace{-0.5em}
+\caption{Overview of the Co-Scientist pipeline architecture. The system operates as a LangGraph-based state machine with ten interconnected stages spanning literature review, hypothesis generation, empirical validation, and automated paper writing.}
+\label{fig:pipeline}
+\vspace{-1em}
+\end{figure*}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if figure_paths %}
+{% for fig in figure_paths %}
 {% if 'radar' in fig %}
 \begin{figure}[t]
 \centering
@@ -225,6 +240,21 @@ No benchmark results were available for this run.
 \vspace{-0.5em}
 \caption{Accuracy vs.\ model size trade-off. Points represent individual task-baseline configurations.}
 \label{fig:efficiency}
+\vspace{-1em}
+\end{figure}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if figure_paths %}
+{% for fig in figure_paths %}
+{% if 'metrics_heatmap' in fig %}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{ {{- fig -}} }
+\vspace{-0.5em}
+\caption{Normalized metrics overview across all task-baseline configurations. Values are min-max scaled per metric for comparability.}
+\label{fig:heatmap}
 \vspace{-1em}
 \end{figure}
 {% endif %}

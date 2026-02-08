@@ -118,7 +118,27 @@ class VisualizationAgent:
             except Exception as exc:
                 logger.warning("Verdict chart failed: %s", exc)
 
-        # 4. Radar plot comparing top hypotheses
+        # 4. Metrics heatmap (all configs)
+        if all_by_config:
+            try:
+                path = builder.metrics_heatmap(
+                    by_config=all_by_config,
+                    output_path=output_dir / "metrics_heatmap.pdf",
+                )
+                figure_paths.append(str(path))
+            except Exception as exc:
+                logger.warning("Metrics heatmap failed: %s", exc)
+
+        # 5. Pipeline architecture diagram
+        try:
+            path = builder.pipeline_architecture(
+                output_path=output_dir / "pipeline_arch.pdf",
+            )
+            figure_paths.append(str(path))
+        except Exception as exc:
+            logger.warning("Pipeline arch failed: %s", exc)
+
+        # 6. Radar plot comparing top hypotheses
         if len(hypotheses) >= 2:
             try:
                 path = builder.radar_plot(

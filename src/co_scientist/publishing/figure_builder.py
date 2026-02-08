@@ -298,3 +298,112 @@ class FigureBuilder:
         fig.savefig(str(output_path), format="pdf", dpi=150, bbox_inches="tight")
         plt.close(fig)
         return output_path
+
+    def metrics_heatmap(
+        self,
+        by_config: Dict[str, Any],
+        output_path: Optional[Path] = None,
+    ) -> Path:
+        """Heatmap of all metrics across task-baseline configs."""
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import seaborn as sns
+
+        rows = []
+        row_labels = []
+        metric_names = set()
+        for config_key, metrics in by_config.items():
+            if not isinstance(metrics, dict):
+                continue
+            bl_match = re.search(r"baseline=([^|]+)", str(config_key))
+            task_match = re.search(r"task=([^|]+)", str(config_key))
+            label = f"{task_match.group(1) if task_match else '?'}/{bl_match.group(1) if bl_match else '?'}"
+            numeric = {}
+            for k, v in metrics.items():
+                if isinstance(v, (int, float)) and v != 0:
+                    numeric[k] = float(v)
+                    metric_names.add(k)
+            if numeric:
+                rows.append(numeric)
+                row_labels.append(label)
+
+        if not rows or not metric_names:
+            raise ValueError("No valid data for heatmap")
+
+        # Normalize each metric to [0, 1]
+        cols = sorted(metric_names)
+        data = []
+        for row in rows:
+            data.append([row.get(c, 0.0) for c in cols])
+        arr = np.array(data)
+        # Per-column min-max normalization
+        for j in range(arr.shape[1]):
+            col_min, col_max = arr[:, j].min(), arr[:, j].max()
+            if col_max > col_min:
+                arr[:, j] = (arr[:, j] - col_min) / (col_max - col_min)
+            else:
+                arr[:, j] = 0.5
+
+        fig, ax = plt.subplots(figsize=(max(5, len(cols) * 0.9), max(2.5, len(row_labels) * 0.5)))
+        sns.heatmap(arr, annot=True, fmt=".2f", cmap="YlOrRd",
+                    xticklabels=[c.replace("_", " ") for c in cols],
+                    yticklabels=row_labels, ax=ax, cbar_kws={"label": "Normalized"})
+        ax.set_title("Metrics Overview (normalized)", fontsize=10)
+        plt.xticks(fontsize=7, rotation=30, ha="right")
+        plt.yticks(fontsize=7)
+        plt.tight_layout()
+
+        output_path = output_path or Path("metrics_heatmap.pdf")
+        fig.savefig(str(output_path), format="pdf", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        return output_path
+
+    def pipeline_architecture(
+        self,
+        output_path: Optional[Path] = None,
+    ) -> Path:
+        """Pipeline architecture diagram showing all 8 stages."""
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.patches import FancyBboxPatch
+
+        stages = [
+            ("Literature\nIngestion", COLORBLIND_PALETTE[1]),
+            ("Gap\nMining", COLORBLIND_PALETTE[1]),
+            ("Supervisor\nLoop", COLORBLIND_PALETTE[0]),
+            ("Experiment\nDesign", COLORBLIND_PALETTE[2]),
+            ("Adaptive\nExecution", COLORBLIND_PALETTE[3]),
+            ("Statistical\nAnalysis", COLORBLIND_PALETTE[4]),
+            ("Verdict\nTribunal", COLORBLIND_PALETTE[6]),
+            ("Visualization", COLORBLIND_PALETTE[5]),
+            ("Paper\nWriting", COLORBLIND_PALETTE[7]),
+            ("PDF\nCompile", COLORBLIND_PALETTE[8]),
+        ]
+
+        fig, ax = plt.subplots(figsize=(7, 2.2))
+        ax.set_xlim(-0.5, len(stages) - 0.5)
+        ax.set_ylim(-0.8, 1.2)
+        ax.axis("off")
+
+        box_w, box_h = 0.7, 0.7
+        for i, (name, color) in enumerate(stages):
+            x = i
+            rect = FancyBboxPatch((x - box_w/2, -box_h/2), box_w, box_h,
+                                   boxstyle="round,pad=0.05", facecolor=color, edgecolor="white",
+                                   linewidth=1.5, alpha=0.85)
+            ax.add_patch(rect)
+            ax.text(x, 0, name, ha="center", va="center", fontsize=5.5,
+                    fontweight="bold", color="white")
+            if i < len(stages) - 1:
+                ax.annotate("", xy=(i + 0.4, 0), xytext=(i + 0.6, 0),
+                           arrowprops=dict(arrowstyle="->", color="#333333", lw=1.2))
+
+        ax.set_title("Co-Scientist Pipeline Architecture", fontsize=9, fontweight="bold", pad=10)
+        plt.tight_layout()
+
+        output_path = output_path or Path("pipeline_arch.pdf")
+        fig.savefig(str(output_path), format="pdf", dpi=200, bbox_inches="tight")
+        plt.close(fig)
+        return output_path
