@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import CommandBar from './components/CommandBar.jsx'
 import ResearchBrief from './components/ResearchBrief.jsx'
 import PipelineView from './components/PipelineView.jsx'
@@ -6,6 +6,8 @@ import HypothesisArena from './components/HypothesisArena.jsx'
 import ActivityFeed from './components/ActivityFeed.jsx'
 import RunsSidebar from './components/RunsSidebar.jsx'
 import CostTracker from './components/CostTracker.jsx'
+
+const NeuralBackground = lazy(() => import('./components/NeuralBackground.jsx'))
 
 const LOG_BUFFER_SIZE = 2000
 const RECONNECT_DELAY_MS = 3000
@@ -541,6 +543,10 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col bg-[#060609] overflow-hidden">
+      {/* Three.js neural network background */}
+      <Suspense fallback={null}>
+        <NeuralBackground intensity={isActive ? 'dimmed' : 'full'} />
+      </Suspense>
       <div className="noise-overlay" />
 
       <CommandBar

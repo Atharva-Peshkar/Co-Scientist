@@ -55,13 +55,7 @@ export default function ResearchBrief({ onStart }) {
 
   return (
     <div className="flex-1 flex items-center justify-center relative overflow-hidden">
-      {/* Animated gradient orbs */}
-      <div className="gradient-bg">
-        <div className="gradient-orb orb-1" />
-        <div className="gradient-orb orb-2" />
-        <div className="gradient-orb orb-3" />
-      </div>
-
+      {/* 3D background is rendered at app level */}
       <div className="relative z-10 w-full max-w-2xl mx-auto px-6">
         {/* Badge + heading */}
         <div className="text-center mb-10">
