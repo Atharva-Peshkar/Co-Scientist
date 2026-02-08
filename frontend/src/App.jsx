@@ -1,9 +1,11 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import {
   ArrowRight, Square, Download, Clock, Zap, DollarSign,
   MessageSquare, Lightbulb, Target, Send, X, Plus, Trophy,
   ChevronDown, AlertCircle, Beaker, Swords,
 } from 'lucide-react'
+
+const GeometricScene = lazy(() => import('./components/GeometricScene.jsx'))
 
 /* ═══════════════════════════════════════════════════════
    Constants
@@ -730,7 +732,7 @@ export default function App() {
   if (view === 'idle') {
     return (
       <div className="h-screen relative bg-[#09090b] overflow-hidden">
-        <div className="ambient" />
+        <Suspense fallback={null}><GeometricScene dimmed={false} /></Suspense>
 
         <div className="absolute top-5 left-6 z-10 flex items-center gap-2">
           <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
@@ -815,7 +817,7 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col bg-[#09090b]">
-      <div className="ambient" />
+      <Suspense fallback={null}><GeometricScene dimmed={true} /></Suspense>
 
       {/* Fixed top bar */}
       <header className="h-12 border-b border-zinc-800/50 flex items-center px-5 gap-4 shrink-0 relative z-20 bg-[#09090b]/90 backdrop-blur-sm">
