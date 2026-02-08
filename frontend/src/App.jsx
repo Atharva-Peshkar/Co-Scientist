@@ -176,9 +176,10 @@ export default function App() {
   /* ─── IDLE ─── */
   if (view === 'idle') {
     return (
-      <div className="h-screen flex flex-col bg-[#09090b]">
+      <div className="h-screen relative bg-[#09090b] overflow-hidden">
+        <div className="ambient" />
         <Suspense fallback={null}><GeometricScene dimmed={false} /></Suspense>
-        <div className="flex-1 flex items-center justify-center relative z-10">
+        <div className="absolute inset-0 z-10 flex items-center justify-center">
           <div className="w-full max-w-2xl px-6">
             {/* Header */}
             <div className="enter mb-16 text-center">
