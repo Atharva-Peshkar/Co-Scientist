@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     gemini_max_output_tokens: int = Field(default=4096, alias="GEMINI_MAX_OUTPUT_TOKENS")
     gemini_temperature: float = Field(default=0.2, alias="GEMINI_TEMPERATURE")
 
+    # -- OpenAI ---------------------------------------------------------------
+    openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
+    openai_model: str = Field(default="gpt-4o", alias="OPENAI_MODEL")
+    openai_max_output_tokens: int = Field(default=4096, alias="OPENAI_MAX_OUTPUT_TOKENS")
+    openai_temperature: float = Field(default=0.2, alias="OPENAI_TEMPERATURE")
+
     # -- Per-agent LLM assignment (when provider="both") ----------------------
     generation_llm: str = Field(default="claude", alias="GENERATION_LLM")
     reflection_llm: str = Field(default="claude", alias="REFLECTION_LLM")

@@ -6,8 +6,10 @@ runs as a proper LangGraph graph with conditional iteration.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter
+from pathlib import Path
 from typing import Any, Dict, List, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -15,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from co_scientist.agents import (
     CodingAgent,
     EvolutionAgent,
+    ExperimentDesigner,
     GenerationAgent,
     LabManagerAgent,
     MetaReviewAgent,
@@ -22,8 +25,10 @@ from co_scientist.agents import (
     ProximityAgent,
     RankingAgent,
     ReflectionAgent,
+    ReviewCommittee,
     SupervisorAgent,
 )
+from co_scientist.agents.ranking import conservative_score
 from co_scientist.analysis import VerdictEngine
 from co_scientist.config import Settings
 from co_scientist.llm import ClaudeClient
@@ -180,6 +185,18 @@ class PipelineNodes:
             self.paper_writer = None  # type: ignore[assignment]
         self.lab = LabManagerAgent(settings)
 
+        # -- Experiment Designer (PI Agent) + Review Committee --
+        self.experiment_designer = ExperimentDesigner(
+            self.default_llm,
+            _get_tools("generation"),  # Same tools as generation
+        )
+        self.review_committee = ReviewCommittee(
+            claude_provider=self.claude_provider,
+            gemini_provider=self.gemini_provider,
+            openai_provider=None,  # Set later if OpenAI key available
+            tools=_get_tools("generation"),
+        )
+
         # -- Ingestion --
         self.ingestion = ResearchIngestionService()
         self.gap_mining = GapMiningService(self.llm) if self.llm is not None else None  # type: ignore[arg-type]
@@ -252,7 +269,7 @@ class PipelineNodes:
             state.gaps = self.gap_mining.identify_gaps(gs["goal"], state.papers, limit=8)
         logger.info("   → Identified %d research gaps", len(state.gaps))
 
-        from pathlib import Path
+
         run_dir = Path(gs["run_dir"])
         _write_literature_review(run_dir, state)
         _write_gap_report(run_dir, state)
@@ -325,9 +342,16 @@ class PipelineNodes:
             num_matches=gs["tournament_matches"],
         )
         state.matches.extend(matches)
-        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:3]
+        top = sorted(
+            state.hypotheses,
+            key=lambda h: conservative_score(h.trueskill_mu, h.trueskill_sigma),
+            reverse=True,
+        )[:3]
         for h in top:
-            logger.info("   → Top: %s (Elo=%.0f)", h.title[:50], h.elo_score)
+            logger.info(
+                "   → Top: %s (TrueSkill mu=%.1f, sigma=%.1f, Elo=%.0f)",
+                h.title[:50], h.trueskill_mu, h.trueskill_sigma, h.elo_score,
+            )
         return {"research_state": state}
 
     def evolve(self, gs: PipelineState) -> dict:
@@ -360,7 +384,7 @@ class PipelineNodes:
         state = self._get_state(gs)
 
         # Create memory for this run
-        from pathlib import Path
+
         run_dir = Path(gs["run_dir"])
         memory = ContextMemory(run_dir)
         self._memory = memory
@@ -396,15 +420,115 @@ class PipelineNodes:
         self._save(gs)
         return {"research_state": state}
 
+    def experiment_design(self, gs: PipelineState) -> dict:
+        """PI Agent drafts protocol, Committee reviews, revision loop.
+
+        If the committee repeatedly rejects the protocol (both attempts fail),
+        the feedback is stored in context memory so the supervisor loop can
+        use it to refine hypotheses in future runs.
+        """
+        state = self._get_state(gs)
+        run_dir = Path(gs["run_dir"])
+
+        # Get top hypothesis by composite score (or TrueSkill if no composite)
+        top = sorted(
+            state.hypotheses,
+            key=lambda h: h.composite_score if h.composite_score else
+            conservative_score(h.trueskill_mu, h.trueskill_sigma),
+            reverse=True,
+        )
+
+        if not top:
+            logger.warning("[node] experiment_design -- No hypotheses available")
+            return {"research_state": state}
+
+        winner = top[0]
+        logger.info(
+            "[node] experiment_design -- Drafting protocol for: %s",
+            winner.title[:60],
+        )
+
+        # Draft protocol with full research context
+        protocol = self.experiment_designer.draft_protocol(
+            hypothesis=winner,
+            papers=state.papers,
+            gaps=state.gaps,
+            reviews=state.reviews,
+            meta_review=state.meta_review,
+            goal=gs["goal"],
+        )
+
+        # Review loop (max 2 retries)
+        approved = False
+        last_review = None
+        for attempt in range(2):
+            review = self.review_committee.review_protocol(protocol)
+            last_review = review
+            logger.info(
+                "Committee review (attempt %d): %s", attempt + 1, review["status"]
+            )
+
+            if review["status"] == "APPROVED":
+                approved = True
+                break
+
+            # Revise based on feedback
+            protocol = self.experiment_designer.revise_protocol(
+                protocol, review["consolidated_feedback"]
+            )
+
+        # If still rejected after 2 attempts, store feedback for future reference
+        if not approved and last_review:
+            logger.warning(
+                "Protocol for '%s' was NOT approved after 2 attempts. "
+                "Storing committee feedback for future hypothesis refinement.",
+                winner.title[:60],
+            )
+            # Store rejection feedback on the hypothesis itself
+            winner.critique += (
+                f"\n\n[PROTOCOL REJECTED] Committee feedback: "
+                f"{last_review.get('consolidated_feedback', 'No details')}"
+            )
+            # Also store in context memory so the supervisor can see it
+            if self._memory:
+                existing_feedback = self._memory.read("protocol_rejection_feedback", default="")
+                self._memory.write(
+                    "protocol_rejection_feedback",
+                    existing_feedback + f"\n\nHypothesis '{winner.title}': "
+                    f"{last_review.get('consolidated_feedback', '')}"
+                )
+
+        # Save protocol to disk (even if rejected — marked in the file)
+        protocol_dir = run_dir / "protocols"
+        protocol_dir.mkdir(parents=True, exist_ok=True)
+        status_tag = "approved" if approved else "needs_revision"
+        protocol_path = protocol_dir / f"{winner.id[:8]}_{status_tag}_protocol.md"
+
+        # Add header with approval status
+        header = (
+            f"<!-- Status: {'APPROVED' if approved else 'REJECTED (needs revision)'} -->\n"
+            f"<!-- Hypothesis: {winner.title} -->\n"
+            f"<!-- Hypothesis ID: {winner.id} -->\n\n"
+        )
+        protocol_path.write_text(header + protocol, encoding="utf-8")
+        logger.info("Protocol saved to %s (status: %s)", protocol_path, status_tag)
+
+        self._save(gs)
+        return {"research_state": state}
+
     def code_and_execute(self, gs: PipelineState) -> dict:
         logger.info("[node] code_and_execute -- Generating experiment code & running on Lambda...")
-        from pathlib import Path
+
         state = self._get_state(gs)
         if self.coding is None:
             logger.warning("CodingAgent unavailable; skipping code_and_execute")
             return {"research_state": state}
         run_dir = Path(gs["run_dir"])
-        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        top = sorted(
+            state.hypotheses,
+            key=lambda h: conservative_score(h.trueskill_mu, h.trueskill_sigma),
+            reverse=True,
+        )[:gs["top_k"]]
         runs: List[ExperimentRun] = []
         for idx, h in enumerate(top, start=1):
             try:
@@ -447,13 +571,17 @@ class PipelineNodes:
 
     def analyze(self, gs: PipelineState) -> dict:
         logger.info("[node] analyze -- Analyzing experiment results & computing verdicts...")
-        from pathlib import Path
+
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
         if self.verdicts_engine is None:
             logger.warning("VerdictEngine unavailable; skipping analysis")
             return {"research_state": state}
-        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        top = sorted(
+            state.hypotheses,
+            key=lambda h: conservative_score(h.trueskill_mu, h.trueskill_sigma),
+            reverse=True,
+        )[:gs["top_k"]]
         try:
             state.verdicts = self.verdicts_engine.evaluate(top, state.runs)
             for v in state.verdicts:
@@ -469,14 +597,18 @@ class PipelineNodes:
 
     def write_paper(self, gs: PipelineState) -> dict:
         logger.info("[node] write_paper -- Generating research paper...")
-        from pathlib import Path
+
         state = self._get_state(gs)
         if self.paper_writer is None:
             logger.warning("PaperWriterAgent unavailable; skipping paper writing")
             self._save(gs)
             return {"research_state": state}
         run_dir = Path(gs["run_dir"])
-        top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
+        top = sorted(
+            state.hypotheses,
+            key=lambda h: conservative_score(h.trueskill_mu, h.trueskill_sigma),
+            reverse=True,
+        )[:gs["top_k"]]
         try:
             self.paper_writer.write(
                 goal=gs["goal"],
@@ -497,7 +629,7 @@ class PipelineNodes:
         if not gs.get("execute_remote", True):
             logger.info("[node] compile_pdf_remote — skipped (no remote execution)")
             return {}
-        from pathlib import Path
+
         run_dir = Path(gs["run_dir"])
         paper_dir = run_dir / "paper"
         if not (paper_dir / "main.tex").exists():
@@ -519,8 +651,6 @@ class PipelineNodes:
 # ---------------------------------------------------------------------------
 # Report helpers (moved from pipeline.py so both paths can use them)
 # ---------------------------------------------------------------------------
-import json
-from pathlib import Path
 
 
 def _write_literature_review(run_dir: Path, state: ResearchState) -> None:
@@ -614,16 +744,18 @@ def build_graph(settings: Settings) -> StateGraph:
     graph.add_node("ingest", nodes.ingest)
     graph.add_node("mine_gaps", nodes.mine_gaps)
     graph.add_node("supervisor_loop", nodes.supervisor_loop)
+    graph.add_node("experiment_design", nodes.experiment_design)
     graph.add_node("code_and_execute", nodes.code_and_execute)
     graph.add_node("analyze", nodes.analyze)
     graph.add_node("write_paper", nodes.write_paper)
     graph.add_node("compile_pdf_remote", nodes.compile_pdf_remote)
 
-    # Linear flow with supervisor loop replacing the fixed iteration
+    # Linear flow: supervisor_loop -> experiment_design -> code_and_execute
     graph.add_edge(START, "ingest")
     graph.add_edge("ingest", "mine_gaps")
     graph.add_edge("mine_gaps", "supervisor_loop")
-    graph.add_edge("supervisor_loop", "code_and_execute")
+    graph.add_edge("supervisor_loop", "experiment_design")
+    graph.add_edge("experiment_design", "code_and_execute")
     graph.add_edge("code_and_execute", "analyze")
     graph.add_edge("analyze", "write_paper")
     graph.add_edge("write_paper", "compile_pdf_remote")

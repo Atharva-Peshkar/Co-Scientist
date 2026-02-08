@@ -13,7 +13,6 @@ papers during generation.
 from __future__ import annotations
 
 import logging
-import random
 from math import ceil
 from typing import Any, Dict, List, Optional
 
@@ -46,6 +45,7 @@ def _format_hypothesis(h: Hypothesis) -> str:
         f"Scores: novelty={h.novelty_score:.2f}, "
         f"testability={h.testability_score:.2f}, "
         f"feasibility={h.feasibility_score:.2f}\n"
+        f"TrueSkill: mu={h.trueskill_mu:.1f}, sigma={h.trueskill_sigma:.1f}\n"
         f"Elo: {h.elo_score:.1f}"
     )
 
@@ -123,12 +123,17 @@ class EvolutionAgent:
         if not hypotheses:
             return []
 
-        # --- Select top 20 % by Elo (at least 1) -------------------------
+        # --- Select top 20 % by TrueSkill conservative score (at least 1) --
+        from co_scientist.agents.ranking import conservative_score
         top_n = max(1, ceil(len(hypotheses) * 0.2))
-        top = sorted(hypotheses, key=lambda h: h.elo_score, reverse=True)[:top_n]
+        top = sorted(
+            hypotheses,
+            key=lambda h: conservative_score(h.trueskill_mu, h.trueskill_sigma),
+            reverse=True,
+        )[:top_n]
         logger.info(
-            "Evolution: selected top %d / %d hypotheses (best Elo=%.1f)",
-            len(top), len(hypotheses), top[0].elo_score,
+            "Evolution: selected top %d / %d hypotheses (best TrueSkill mu=%.1f)",
+            len(top), len(hypotheses), top[0].trueskill_mu,
         )
 
         review_map: Dict[str, ReviewBundle] = {r.hypothesis_id: r for r in reviews}

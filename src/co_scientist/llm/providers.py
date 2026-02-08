@@ -366,12 +366,20 @@ class GeminiProvider(LLMProvider):
 
         if tools:
             return self._agentic_loop_gemini(prompt, config, tools, max_tool_rounds)
-        response = self._client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config=config,
-        )
-        return response.text or ""
+        try:
+            response = self._client.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=config,
+            )
+        except Exception as exc:
+            logger.warning("Gemini text generation failed: %s", exc)
+            return ""
+        try:
+            return response.text or ""
+        except (AttributeError, ValueError):
+            # response.text may raise if no candidates (e.g., safety filter)
+            return ""
 
     def json(
         self,
@@ -478,11 +486,15 @@ class GeminiProvider(LLMProvider):
         last_text = ""
 
         for _round in range(max_rounds + 1):
-            response = self._client.models.generate_content(
-                model=self.model_name,
-                contents=contents,
-                config=config,
-            )
+            try:
+                response = self._client.models.generate_content(
+                    model=self.model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as exc:
+                logger.warning("Gemini API call failed in agentic loop (round %d): %s", _round, exc)
+                return last_text
             # Check if there are function calls in the response
             has_function_calls = False
             function_call_parts = []
@@ -526,6 +538,225 @@ class GeminiProvider(LLMProvider):
 
             contents.append(types.Content(role="user", parts=fn_response_parts))
 
+        return last_text
+
+
+# ---------------------------------------------------------------------------
+# OpenAI provider
+# ---------------------------------------------------------------------------
+
+class OpenAIProvider(LLMProvider):
+    """OpenAI GPT-4o / o1 with function calling support."""
+
+    def __init__(
+        self,
+        model: str = "gpt-4o",
+        api_key: Optional[str] = None,
+        max_output_tokens: int = 4096,
+        temperature: float = 0.2,
+    ) -> None:
+        from openai import OpenAI
+
+        self.model = (model or "").strip()
+        self.client = OpenAI(api_key=api_key) if api_key else OpenAI()
+        self.max_output_tokens = max_output_tokens
+        self.default_temperature = temperature
+
+    # -- public API ---------------------------------------------------------
+
+    def text(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        tools: Optional[List[ToolDef]] = None,
+        max_tool_rounds: int = 6,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+    ) -> str:
+        temp = temperature if temperature is not None else self.default_temperature
+        budget = max_tokens if max_tokens is not None else self.max_output_tokens
+
+        if tools:
+            return self._agentic_loop(system, prompt, tools, max_tool_rounds, temp, budget)
+        return self._simple_text(system, prompt, temp, budget)
+
+    def json(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        schema_hint: Optional[Dict[str, Any]] = None,
+        tools: Optional[List[ToolDef]] = None,
+        max_tool_rounds: int = 6,
+    ) -> Dict[str, Any]:
+        schema_text = json.dumps(schema_hint or {}, indent=2)
+        full_prompt = (
+            f"{prompt}\n\n"
+            "Return strict JSON only. Do not include markdown.\n"
+            f"Schema hint:\n{schema_text}"
+        )
+        json_system = system + "\n\nYou must respond with valid JSON only. No markdown formatting."
+        temp = min(self.default_temperature, 0.1)
+
+        last_err: Optional[Exception] = None
+        for attempt in range(2):
+            budget = self.max_output_tokens if attempt == 0 else max(self.max_output_tokens * 2, 6000)
+            raw = self.text(
+                json_system,
+                full_prompt,
+                tools=tools,
+                max_tool_rounds=max_tool_rounds,
+                temperature=temp,
+                max_tokens=budget,
+            ).strip()
+            if raw.startswith("```"):
+                lines = [ln for ln in raw.splitlines() if not ln.strip().startswith("```")]
+                raw = "\n".join(lines).strip()
+            try:
+                obj = _safe_json_loads(raw)
+                break
+            except json.JSONDecodeError as e:
+                last_err = e
+                obj = None
+                continue
+        else:
+            raise last_err  # type: ignore[misc]
+
+        if obj is None:
+            obj = _safe_json_loads(raw)
+        if isinstance(obj, dict):
+            return obj
+        if isinstance(obj, list) and isinstance(schema_hint, dict) and len(schema_hint) == 1:
+            key = next(iter(schema_hint.keys()))
+            if isinstance(schema_hint.get(key), list):
+                return {key: obj}
+        return {"items": obj}
+
+    def judge_pair(self, hypothesis_a: str, hypothesis_b: str, debate_depth: str) -> Dict[str, Any]:
+        system = (
+            "You are a strict scientific judge. Compare two hypotheses and select one winner. "
+            "Prioritize novelty, correctness, and testability."
+        )
+        prompt = (
+            f"Debate depth: {debate_depth}\n"
+            "Hypothesis A:\n"
+            f"{hypothesis_a}\n\n"
+            "Hypothesis B:\n"
+            f"{hypothesis_b}\n\n"
+            "Return JSON with keys: winner (A/B), rationale (string)."
+        )
+        return self.json(system, prompt, schema_hint={"winner": "A|B", "rationale": "..."})
+
+    # -- internals ----------------------------------------------------------
+
+    def _simple_text(self, system: str, prompt: str, temp: float, budget: int) -> str:
+        """Single-turn text generation (no tools)."""
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ]
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                temperature=temp,
+                max_tokens=budget,
+            )
+        except Exception as exc:
+            logger.warning("OpenAI text generation failed: %s", exc)
+            return ""
+        choice = response.choices[0] if response.choices else None
+        if choice and choice.message and choice.message.content:
+            return choice.message.content.strip()
+        return ""
+
+    def _agentic_loop(
+        self,
+        system: str,
+        prompt: str,
+        tools: List[ToolDef],
+        max_rounds: int,
+        temp: float,
+        budget: int,
+    ) -> str:
+        """Multi-turn function calling loop: prompt -> tool_calls -> tool results -> ... -> end."""
+        openai_tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": t.input_schema,
+                },
+            }
+            for t in tools
+        ]
+        tool_map = {t.name: t for t in tools}
+
+        messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ]
+
+        last_text = ""
+        for _round in range(max_rounds + 1):
+            try:
+                response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    tools=openai_tools,
+                    temperature=temp,
+                    max_tokens=budget,
+                )
+            except Exception as exc:
+                logger.warning("OpenAI API call failed in agentic loop (round %d): %s", _round, exc)
+                return last_text
+
+            choice = response.choices[0] if response.choices else None
+            if choice is None:
+                return last_text
+
+            message = choice.message
+
+            # Capture any text content
+            if message.content:
+                last_text = message.content.strip()
+
+            # Check if the model wants to call tools
+            if not message.tool_calls:
+                return last_text
+
+            # Append the assistant message (with tool_calls) to conversation
+            messages.append(message.model_dump())
+
+            # Execute each tool call and append results
+            for tool_call in message.tool_calls:
+                fn_name = tool_call.function.name
+                try:
+                    fn_args = json.loads(tool_call.function.arguments)
+                except json.JSONDecodeError:
+                    fn_args = {}
+
+                tool = tool_map.get(fn_name)
+                if tool:
+                    try:
+                        result_text = tool.execute(fn_args)
+                    except Exception as exc:
+                        result_text = f"Tool error: {exc}"
+                    # Truncate to prevent context overflow
+                    if len(result_text) > 8000:
+                        result_text = result_text[:8000] + "\n... [truncated]"
+                else:
+                    result_text = f"Unknown tool: {fn_name}"
+
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": result_text,
+                })
+
+        # Max rounds exceeded — return whatever text we have
         return last_text
 
 

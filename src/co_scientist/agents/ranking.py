@@ -71,11 +71,6 @@ class RankingAgent:
         if len(hypotheses) < 2:
             return []
 
-        # Ensure all hypotheses have TrueSkill ratings initialized
-        for h in hypotheses:
-            if h.trueskill_mu == 25.0 and h.trueskill_sigma == 8.333 and h.matches_played == 0:
-                pass  # Already at defaults, good
-
         # Use smart matchmaking instead of random proximity-weighted sampling
         pairs = self._suggest_matches(hypotheses, proximity, num_matches)
         matches: List[TournamentMatch] = []
@@ -387,12 +382,20 @@ class RankingAgent:
         if votes["DRAW"] > rounds / 2:
             is_draw = True
             winner_label = "DRAW"
-        elif votes["A"] >= votes["B"]:
+        elif votes["A"] > votes["B"]:
             is_draw = False
             winner_label = "A"
-        else:
+        elif votes["B"] > votes["A"]:
             is_draw = False
             winner_label = "B"
+        elif votes["A"] == votes["B"] and votes["A"] > 0:
+            # Tied votes between A and B: randomize to avoid positional bias
+            is_draw = False
+            winner_label = random.choice(["A", "B"])
+        else:
+            # All votes are DRAW or zero
+            is_draw = True
+            winner_label = "DRAW"
 
         confidence = votes[winner_label] / max(1, rounds)
         rationale = " | ".join(rationales[:3])

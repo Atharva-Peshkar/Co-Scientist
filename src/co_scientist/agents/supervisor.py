@@ -158,11 +158,15 @@ class SupervisorAgent:
         Returns:
             Dict with keys: hypotheses_generated, hypotheses_reviewed,
             hypotheses_unreviewed, tournament_matches, top_elo, avg_elo,
-            iteration.
+            top_trueskill_mu, avg_trueskill_sigma, iteration.
         """
+        from co_scientist.agents.ranking import conservative_score
+
         reviewed_ids = {r.hypothesis_id for r in state.reviews}
         all_hyps = state.hypotheses
         elo_scores = [h.elo_score for h in all_hyps] if all_hyps else [1200.0]
+        ts_mus = [h.trueskill_mu for h in all_hyps] if all_hyps else [25.0]
+        ts_sigmas = [h.trueskill_sigma for h in all_hyps] if all_hyps else [8.333]
 
         return {
             "hypotheses_generated": len(all_hyps),
@@ -171,6 +175,8 @@ class SupervisorAgent:
             "tournament_matches": len(state.matches),
             "top_elo": max(elo_scores),
             "avg_elo": sum(elo_scores) / len(elo_scores),
+            "top_trueskill_mu": max(ts_mus),
+            "avg_trueskill_sigma": sum(ts_sigmas) / len(ts_sigmas),
             "iteration": state.iteration,
         }
 
@@ -476,7 +482,7 @@ class SupervisorAgent:
                 f"Research goal: {state.goal}\n\n"
                 f"Current top hypotheses:\n"
                 + "\n".join(f"- {h.title}" for h in sorted(
-                    state.hypotheses, key=lambda h: h.composite_score or h.trueskill_mu, reverse=True
+                    state.hypotheses, key=lambda h: h.composite_score if h.composite_score != 0.0 else h.trueskill_mu, reverse=True
                 )[:5])
                 + "\n\n"
                 "Step 1: What is the ABSTRACT STRUCTURE of this problem? "
@@ -531,7 +537,8 @@ class SupervisorAgent:
         Conditions (any one triggers termination):
             1. ``iteration >= max_iterations - 1``
             2. Elo scores have stabilised (top Elo very close to average).
-            3. The LLM signalled stop (handled in ``_decide_next_tasks``).
+            3. TrueSkill uncertainty has converged (average sigma below threshold).
+            4. The LLM signalled stop (handled in ``_decide_next_tasks``).
         """
         max_iter = self.settings.max_iterations
 
@@ -540,15 +547,26 @@ class SupervisorAgent:
             logger.info("Terminal: reached max iterations (%d)", max_iter)
             return True
 
+        n_hyps = stats.get("hypotheses_generated", 0)
+
         # Condition 2: Elo convergence (top within 20 points of average
         #              and at least 10 hypotheses generated)
         top_elo = stats.get("top_elo", 1200.0)
         avg_elo = stats.get("avg_elo", 1200.0)
-        n_hyps = stats.get("hypotheses_generated", 0)
         if n_hyps >= 10 and abs(top_elo - avg_elo) < 20.0:
             logger.info(
                 "Terminal: Elo converged (top=%.1f, avg=%.1f, n=%d)",
                 top_elo, avg_elo, n_hyps,
+            )
+            return True
+
+        # Condition 3: TrueSkill convergence (average sigma below 2.0
+        #              means high confidence in all rankings)
+        avg_sigma = stats.get("avg_trueskill_sigma", 8.333)
+        if n_hyps >= 10 and avg_sigma < 2.0:
+            logger.info(
+                "Terminal: TrueSkill converged (avg_sigma=%.2f, n=%d)",
+                avg_sigma, n_hyps,
             )
             return True
 
