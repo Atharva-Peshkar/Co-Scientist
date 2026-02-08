@@ -212,3 +212,89 @@ class FigureBuilder:
         fig.savefig(str(output_path), format="pdf", dpi=150, bbox_inches="tight")
         plt.close(fig)
         return output_path
+
+    def parameter_efficiency_scatter(
+        self,
+        by_config: Dict[str, Any],
+        output_path: Optional[Path] = None,
+    ) -> Path:
+        """Scatter plot: accuracy vs parameter count for all baselines."""
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        points = []
+        for config_key, metrics in by_config.items():
+            if not isinstance(metrics, dict):
+                continue
+            bl_match = re.search(r"baseline=([^|]+)", str(config_key))
+            baseline = bl_match.group(1) if bl_match else "unknown"
+            top1 = metrics.get("top1")
+            params = metrics.get("params")
+            if isinstance(top1, (int, float)) and isinstance(params, (int, float)):
+                points.append((baseline, float(params) / 1e3, float(top1)))
+
+        if not points:
+            raise ValueError("No valid data for scatter plot")
+
+        fig, ax = plt.subplots(figsize=(5, 3.5))
+        for i, (bl, p, acc) in enumerate(points):
+            color = COLORBLIND_PALETTE[i % len(COLORBLIND_PALETTE)]
+            ax.scatter(p, acc, c=color, s=120, zorder=5, edgecolors="white", linewidth=1)
+            ax.annotate(bl, (p, acc), textcoords="offset points", xytext=(8, 4), fontsize=7)
+
+        ax.set_xlabel("Parameters (K)", fontsize=9)
+        ax.set_ylabel("Top-1 Accuracy", fontsize=9)
+        ax.set_title("Accuracy vs. Model Size", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        plt.tight_layout()
+
+        output_path = output_path or Path("param_efficiency.pdf")
+        fig.savefig(str(output_path), format="pdf", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        return output_path
+
+    def verdict_summary_chart(
+        self,
+        deliberations: list,
+        output_path: Optional[Path] = None,
+    ) -> Path:
+        """Horizontal bar chart showing tribunal verdicts with confidence."""
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        if not deliberations:
+            raise ValueError("No deliberations for verdict chart")
+
+        labels = []
+        confidences = []
+        colors = []
+        verdict_colors = {"SUPPORTED": COLORBLIND_PALETTE[3], "REFUTED": COLORBLIND_PALETTE[6],
+                          "INCONCLUSIVE": COLORBLIND_PALETTE[5]}
+
+        for d in deliberations:
+            h_id = getattr(d, "hypothesis_id", "?")[:8]
+            verdict = getattr(d, "final_verdict", "?")
+            conf = getattr(d, "confidence", 0.0)
+            labels.append(f"{h_id}: {verdict}")
+            confidences.append(conf)
+            colors.append(verdict_colors.get(verdict, COLORBLIND_PALETTE[4]))
+
+        fig, ax = plt.subplots(figsize=(5, max(2, len(labels) * 0.6)))
+        y_pos = range(len(labels))
+        bars = ax.barh(y_pos, confidences, color=colors, edgecolor="white", linewidth=0.5, height=0.5)
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels(labels, fontsize=8)
+        ax.set_xlabel("Confidence", fontsize=9)
+        ax.set_xlim(0, 1)
+        ax.set_title("Verdict Tribunal Results", fontsize=10)
+        for bar, conf in zip(bars, confidences):
+            ax.text(bar.get_width() + 0.02, bar.get_y() + bar.get_height()/2,
+                    f"{conf:.0%}", va="center", fontsize=8)
+        plt.tight_layout()
+
+        output_path = output_path or Path("verdict_summary.pdf")
+        fig.savefig(str(output_path), format="pdf", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        return output_path

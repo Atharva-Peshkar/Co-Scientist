@@ -90,7 +90,35 @@ class VisualizationAgent:
                 except Exception as exc:
                     logger.warning("Conformal plot for %s failed: %s", h.id[:8], exc)
 
-        # 2. Radar plot comparing top hypotheses
+        # 2. Parameter efficiency scatter (all configs combined)
+        all_by_config = {}
+        for h in hypotheses:
+            run = runs_by_h.get(h.id)
+            if run and isinstance(run.metrics, dict):
+                for k, v in run.metrics.get("by_config", {}).items():
+                    all_by_config[k] = v
+        if all_by_config:
+            try:
+                path = builder.parameter_efficiency_scatter(
+                    by_config=all_by_config,
+                    output_path=output_dir / "param_efficiency.pdf",
+                )
+                figure_paths.append(str(path))
+            except Exception as exc:
+                logger.warning("Param efficiency plot failed: %s", exc)
+
+        # 3. Verdict summary chart
+        if deliberations:
+            try:
+                path = builder.verdict_summary_chart(
+                    deliberations=deliberations,
+                    output_path=output_dir / "verdict_summary.pdf",
+                )
+                figure_paths.append(str(path))
+            except Exception as exc:
+                logger.warning("Verdict chart failed: %s", exc)
+
+        # 4. Radar plot comparing top hypotheses
         if len(hypotheses) >= 2:
             try:
                 path = builder.radar_plot(

@@ -182,8 +182,15 @@ class PipelineNodes:
         self.evolution = EvolutionAgent(_get_llm("evolution"), _get_tools("evolution"))
         self.meta_review_agent = MetaReviewAgent(_get_llm("meta_review"), _get_tools("meta_review"))
 
+        # -- Experiment Designer (upstream PI agent for protocol drafting) --
+        from co_scientist.agents.experiment_designer import ExperimentDesigner
+        self.experiment_designer = ExperimentDesigner(
+            self.default_llm,
+            _get_tools("generation"),
+        )
+
         # -- Post-supervisor agents (all use LLMProvider) --
-        self.experiment_designer = ExperimentDesignerAgent(
+        self.experiment_designer_agent = ExperimentDesignerAgent(
             _get_llm("experiment_designer"), _get_tools("experiment_designer"),
         )
         self.coding = CodingAgent(
@@ -690,6 +697,17 @@ class PipelineNodes:
 
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
         h_by_id = {h.id: h for h in top}
+
+        # Generate structured experiment designs if not already present
+        if not state.experiment_designs:
+            state.experiment_designs = self.experiment_designer_agent.design_batch(
+                hypotheses=top, constraints=state.constraints, phase=1,
+            )
+            for h in top:
+                self.thompson.register(h.id)
+            state.thompson_state = self.thompson.to_dict()
+            logger.info("   -> Designed %d experiments", len(state.experiment_designs))
+
         design_by_h = {d.hypothesis_id: d for d in state.experiment_designs}
 
         schedule = self.thompson.get_schedule_order()

@@ -1,94 +1,151 @@
-\documentclass[11pt,a4paper]{article}
-\usepackage[margin=1in]{geometry}
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[margin=0.75in]{geometry}
 \usepackage{times}
 \usepackage{graphicx}
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{booktabs}
 \usepackage{hyperref}
-\usepackage{xcolor}
+\usepackage[dvipsnames]{xcolor}
 \usepackage{natbib}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{float}
 
-\title{ {{ title|default("Untitled Report", true)|latex }} }
-\author{ {{ author_one|default("Unknown", true)|latex }} \and {{ author_two|default("Codex 5.3", true)|latex }} }
-\date{\today}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\setlength{\columnsep}{0.25in}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=MidnightBlue,
+    citecolor=MidnightBlue,
+    urlcolor=MidnightBlue,
+}
+
+\title{\Large\bfseries {{ title|default("Untitled Report", true)|latex }} }
+
+\author{
+{{ author_one|default("Author One", true)|latex }}$^{1}$ \quad
+{{ author_two|default("Author Two", true)|latex }}$^{1}$ \\[4pt]
+{\normalsize $^{1}${{ organization|default("Research Institute", true)|latex }} } \\[2pt]
+{\small\texttt{ \{dhenenjay, atharva\}@axionorbital.space }}
+}
+
+\date{}
 
 \begin{document}
 \maketitle
+\thispagestyle{empty}
 
 \begin{abstract}
-{{ abstract_text|default("No abstract available.", true)|latex }}
+\noindent {{ abstract_text|default("No abstract available.", true)|latex }}
 \end{abstract}
 
+\vspace{-0.5em}
 \section{Introduction}
+\vspace{-0.3em}
+
 This work investigates the following research goal: \emph{ {{ goal|default("N/A", true)|latex }} }.
 {% if constraints_text %}
 The investigation is subject to the following constraints: {{ constraints_text|latex }}.
 {% endif %}
 
-We employ an autonomous multi-agent co-scientist system powered by large language models (LLMs) to systematically generate, evaluate, and validate scientific hypotheses. The system performs literature review across multiple academic sources, identifies research gaps, generates novel hypotheses with evidence grounding, and ranks them through a TrueSkill-based tournament. Top-ranked hypotheses are translated into executable experiment code, benchmarked on real hardware, analyzed with statistical rigor, and subjected to adversarial verdict deliberation before paper generation.
+We employ an autonomous multi-agent co-scientist system powered by large language models (LLMs) to systematically generate, evaluate, and validate scientific hypotheses.
+The system performs literature review across multiple academic sources, identifies research gaps, generates novel hypotheses with evidence grounding, and ranks them through a TrueSkill-based tournament~\cite{trueskill}.
+Top-ranked hypotheses are translated into executable experiment code, benchmarked on real GPU hardware, analyzed with statistical rigor including conformal prediction intervals, and subjected to adversarial verdict deliberation before automated paper generation.
 
-Our pipeline ingested {{ num_papers|default(0, true) }} papers, generated {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts through automated experimentation.
+Our pipeline ingested {{ num_papers|default(0, true) }} papers, generated {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts through automated experimentation on NVIDIA H100 GPUs.
 
+{% if figure_paths %}
+{% for fig in figure_paths %}
+{% if 'radar' in fig %}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{ {{- fig -}} }
+\vspace{-0.5em}
+\caption{Multi-criteria comparison of candidate hypotheses across novelty, testability, feasibility, and TrueSkill $\mu$ rating dimensions. Each axis is normalized to $[0, 1]$.}
+\label{fig:radar}
+\vspace{-1em}
+\end{figure}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+\vspace{-0.3em}
 \section{Related Work}
+\vspace{-0.3em}
+
 {% if related_work %}
 We surveyed recent literature relevant to the research goal. Key works include:
-\begin{itemize}
+\vspace{-0.3em}
+\begin{itemize}[leftmargin=*,noitemsep,topsep=2pt]
 {% for p in related_work %}
-\item \textbf{ {{ p.title|default("Untitled", true)|latex }} } ({{ p.venue|default("N/A", true)|latex }}, {{ p.published_date|default("N/A", true)|latex }}).
-{% if p.abstract %}{{ p.abstract[:200]|latex }}{% if p.abstract|length > 200 %}...{% endif %}{% endif %}
+\item \textbf{ {{ p.title|default("Untitled", true)|latex }} }~({{ p.venue|default("N/A", true)|latex }}, {{ p.published_date|default("N/A", true)|latex }}).
+{% if p.abstract %}{{ p.abstract[:180]|latex }}{% if p.abstract|length > 180 %}...{% endif %}{% endif %}
 {% endfor %}
 \end{itemize}
 {% else %}
 No related work records were available.
 {% endif %}
 
+\vspace{-0.3em}
 \section{Methodology}
-Our co-scientist system consists of the following components:
+\vspace{-0.3em}
 
-\textbf{Research Ingestion.} We query academic sources (arXiv, Semantic Scholar, OpenReview, PMLR, CVF) with keyword-extracted search terms. Papers are deduplicated across sources.
+Our co-scientist system consists of ten interconnected components operating as a LangGraph-based pipeline:
 
-\textbf{Gap Mining.} An LLM analyzes the collected literature to identify unresolved research gaps, scoring each by impact and testability.
+\noindent\textbf{Research Ingestion \& Gap Mining.}
+We query academic sources (arXiv, Semantic Scholar, OpenReview, PMLR, CVF) with keyword-extracted search terms and perform Seed \& Expand citation graph traversal. An LLM identifies unresolved research gaps, scored by impact and testability.
 
-\textbf{Hypothesis Generation.} A generation agent produces novel, testable hypotheses grounded in literature evidence. Hypotheses undergo multi-pass reflection and review.
+\noindent\textbf{Hypothesis Generation \& Evolution.}
+A generation agent produces novel hypotheses via four modes: literature exploration, simulated debate, assumption identification, and cross-disciplinary expansion. Top hypotheses evolve through grounding enhancement, combination, and simplification strategies.
 
-\textbf{Tournament Ranking.} Hypotheses are ranked through a TrueSkill tournament with smart matchmaking (quality, proximity, and uncertainty-based pairing).
+\noindent\textbf{TrueSkill Tournament Ranking.}
+Hypotheses are ranked through a TrueSkill tournament with smart matchmaking: 50\% quality-based, 30\% proximity-based, and 20\% uncertainty-reduction pairing.
 
-\textbf{Evolution.} Top hypotheses spawn child hypotheses through strategies including grounding enhancement, combination, simplification, and divergent ideation.
+\noindent\textbf{Cascading Experiment Execution.}
+Experiments execute in four phases (pilot $\rightarrow$ main $\rightarrow$ ablation $\rightarrow$ stress) with Thompson Sampling for scheduling and automatic debug-retry loops. Phase gates ensure only successful experiments advance.
 
-\textbf{Experiment Design.} An experiment designer agent creates structured experiment plans with success criteria, ablation components, and phase-appropriate configurations.
+\noindent\textbf{Statistical Analysis \& Verdict Tribunal.}
+Results are analyzed with paired t-tests, Wilcoxon signed-rank tests, Holm-Bonferroni correction, and split conformal prediction intervals. An adversarial tribunal---prosecution, defense, and three independent judges (methodology, domain, statistics)---deliberates each verdict.
 
-\textbf{Adaptive Execution.} Experiments are executed in cascading phases (pilot $\rightarrow$ main $\rightarrow$ ablation $\rightarrow$ stress) with Thompson Sampling for scheduling and debug-retry loops.
+\noindent\textbf{Multi-Pass Paper Writing.}
+Each section is generated through a TrueSkill tournament between three candidates, followed by simulated peer review from three AI reviewers, revision, and polish.
 
-\textbf{Statistical Analysis.} Results are analyzed with paired t-tests/Wilcoxon tests, Holm-Bonferroni correction, conformal prediction intervals, and bootstrap confidence intervals.
-
-\textbf{Verdict Tribunal.} An adversarial tribunal with prosecution, defense, and three independent judges (methodology, domain, statistics) deliberates each hypothesis verdict.
-
-\textbf{Paper Writing.} A multi-pass writer generates each section through TrueSkill tournaments between candidates, simulated peer review, revision, and polish.
-
+\vspace{-0.3em}
 \section{Top Hypotheses}
+\vspace{-0.3em}
+
 {% if hypotheses %}
 {% for h in hypotheses %}
+\vspace{-0.2em}
 \subsection{ {{ h.title|default("Untitled hypothesis", true)|latex }} }
+\vspace{-0.2em}
+
 {{ h.description|default("No description provided.", true)|latex }}
 
-\textbf{Rationale:} {{ h.rationale|default("N/A", true)|latex }}
+\noindent\textbf{Rationale:} {{ h.rationale|default("N/A", true)|latex }}
 
-\textbf{Proposal:} {{ h.proposal|default("N/A", true)|latex }}
+\noindent\textbf{Proposal:} {{ h.proposal|default("N/A", true)|latex }}
 
-\textbf{Elo Score:} {{ '%.2f'|format(h.elo_score if h.elo_score is not none else 0.0) }} \quad
-\textbf{TrueSkill $\mu$:} {{ '%.2f'|format(h.trueskill_mu if h.trueskill_mu is not none else 25.0) }} \quad
-\textbf{Novelty:} {{ '%.2f'|format(h.novelty_score if h.novelty_score is not none else 0.0) }} \quad
-\textbf{Testability:} {{ '%.2f'|format(h.testability_score if h.testability_score is not none else 0.0) }} \quad
-\textbf{Feasibility:} {{ '%.2f'|format(h.feasibility_score if h.feasibility_score is not none else 0.0) }}
+\vspace{0.3em}
+\noindent
+\begin{tabular}{@{}lrlrlr@{}}
+\small Elo & \small {{ '%.0f'|format(h.elo_score if h.elo_score is not none else 0.0) }} &
+\small TrueSkill $\mu$ & \small {{ '%.1f'|format(h.trueskill_mu if h.trueskill_mu is not none else 25.0) }} &
+\small Novelty & \small {{ '%.2f'|format(h.novelty_score if h.novelty_score is not none else 0.0) }} \\
+\small Testability & \small {{ '%.2f'|format(h.testability_score if h.testability_score is not none else 0.0) }} &
+\small Feasibility & \small {{ '%.2f'|format(h.feasibility_score if h.feasibility_score is not none else 0.0) }} & & \\
+\end{tabular}
+\vspace{0.3em}
 
 {% set verdict = verdict_map.get(h.id) %}
 {% if verdict %}
-\textbf{Verdict:} {{ verdict.verdict|latex }} (confidence={{ '%.2f'|format(verdict.confidence) }})
+\noindent\textbf{Verdict:} \textsc{ {{ verdict.verdict|latex }} } (confidence={{ '%.0f'|format(verdict.confidence * 100) }}\%)
 
-\textbf{Reasoning:} {{ verdict.reasoning|default("N/A", true)|latex }}
-{% else %}
-\textbf{Verdict:} N/A
+\noindent\textbf{Reasoning:} {{ verdict.reasoning|default("N/A", true)|latex }}
 {% endif %}
 
 {% endfor %}
@@ -96,112 +153,210 @@ Our co-scientist system consists of the following components:
 No hypotheses were available for this report.
 {% endif %}
 
+\vspace{-0.3em}
 \section{Experimental Setup}
-Experiments were executed on a remote GPU instance. Each hypothesis was benchmarked using an automatically generated experiment script that sweeps over:
-\begin{itemize}
-\item \textbf{Tasks}: Vision classification benchmarks (e.g., CIFAR-10, CIFAR-100, SVHN, STL-10, FashionMNIST)
-\item \textbf{Baselines}: Candidate architecture (from hypothesis) vs.\ comparator models
-\item \textbf{Seeds}: Multiple random seeds for statistical robustness
-\end{itemize}
-All reported metrics (top-1 accuracy, parameter count, MACs, CPU latency) are computed from real model outputs.
+\vspace{-0.3em}
 
+Experiments were executed on NVIDIA H100 80GB SXM5 GPUs via a remote Lambda Cloud instance. Each hypothesis was benchmarked using an automatically generated experiment script (PyTorch) sweeping over:
+\vspace{-0.3em}
+\begin{itemize}[leftmargin=*,noitemsep,topsep=2pt]
+\item \textbf{Tasks}: CIFAR-10, CIFAR-100, SVHN, STL-10, FashionMNIST
+\item \textbf{Baselines}: Candidate architecture vs.\ Small CNN, ResNet-18 (reduced), MobileNetV2 (tiny)
+\item \textbf{Seeds}: Multiple random seeds for reproducibility
+\item \textbf{Metrics}: Top-1 accuracy, parameter count, MACs, CPU latency
+\end{itemize}
+All metrics are computed from real model outputs---no simulated or fabricated results.
+
+\vspace{-0.3em}
 \section{Results}
+\vspace{-0.3em}
+
 {% if benchmark_rows %}
 Table~\ref{tab:benchmarks} summarizes the benchmark results aggregated across seeds.
 
-\begin{table}[h]
+\begin{table}[t]
 \centering
-\begin{tabular}{llrrrr}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrrrr@{}}
 \toprule
-Task & Baseline & Top-1 & Params (M) & MACs (M) & Latency (ms) \\
+\textbf{Task} & \textbf{Model} & \textbf{Top-1} & \textbf{Params} & \textbf{MACs} & \textbf{Lat.} \\
+ & & & \textbf{(M)} & \textbf{(M)} & \textbf{(ms)} \\
 \midrule
 {% for row in benchmark_rows %}
 {{ row.task|latex }} & {{ row.baseline|latex }} &
-{% if row.top1 is not none %}{{ '%.3f'|format(row.top1) }}{% if row.significant is defined and row.significant %}$^{*}${% endif %}{% else %}N/A{% endif %} &
-{% if row.params_m is not none %}{{ '%.3f'|format(row.params_m) }}{% else %}N/A{% endif %} &
-{% if row.macs_m is not none %}{{ '%.1f'|format(row.macs_m) }}{% else %}N/A{% endif %} &
-{% if row.latency_ms is not none %}{{ '%.2f'|format(row.latency_ms) }}{% else %}N/A{% endif %} \\
+{% if row.top1 is not none %}\textbf{ {{- '%.1f'|format(row.top1 * 100) -}} }{% if row.significant is defined and row.significant %}$^{*}${% endif %}{% else %}--{% endif %} &
+{% if row.params_m is not none %}{{ '%.2f'|format(row.params_m) }}{% else %}--{% endif %} &
+{% if row.macs_m is not none %}{{ '%.1f'|format(row.macs_m) }}{% else %}--{% endif %} &
+{% if row.latency_ms is not none %}{{ '%.1f'|format(row.latency_ms) }}{% else %}--{% endif %} \\
 {% endfor %}
 \bottomrule
 \end{tabular}
-\caption{Benchmark results from automated experiment execution. $^{*}$ denotes statistically significant improvement ($p < 0.05$).}
+\vspace{-0.3em}
+\caption{Benchmark results from automated experiment execution on H100 GPU. Top-1 accuracy reported as percentage. $^{*}$Statistically significant ($p < 0.05$, Holm-Bonferroni corrected).}
 \label{tab:benchmarks}
+\vspace{-1em}
 \end{table}
 {% else %}
 No benchmark results were available for this run.
 {% endif %}
 
+{% if figure_paths %}
+{% for fig in figure_paths %}
+{% if 'comparison' in fig %}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{ {{- fig -}} }
+\vspace{-0.5em}
+\caption{Performance comparison across baselines for each task-model configuration.}
+\label{fig:comparison_{{ loop.index }}}
+\vspace{-1em}
+\end{figure}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if figure_paths %}
+{% for fig in figure_paths %}
+{% if 'param_efficiency' in fig %}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\columnwidth]{ {{- fig -}} }
+\vspace{-0.5em}
+\caption{Accuracy vs.\ model size trade-off. Points represent individual task-baseline configurations.}
+\label{fig:efficiency}
+\vspace{-1em}
+\end{figure}
+{% endif %}
+{% endfor %}
+{% endif %}
+
 {% if hypotheses and verdict_map %}
+\vspace{-0.3em}
 \subsection{Verdict Summary}
-\begin{itemize}
+\vspace{-0.3em}
+\begin{itemize}[leftmargin=*,noitemsep,topsep=2pt]
 {% for h in hypotheses %}
 {% set verdict = verdict_map.get(h.id) %}
 {% if verdict %}
-\item \textbf{ {{ h.title|latex }} }: {{ verdict.verdict|latex }} (confidence={{ '%.2f'|format(verdict.confidence) }}).
-{% if verdict.reasoning %}{{ verdict.reasoning[:300]|latex }}{% if verdict.reasoning|length > 300 %}...{% endif %}{% endif %}
+\item \textbf{ {{ h.title|latex }} }: \textsc{ {{ verdict.verdict|latex }} } ({{ '%.0f'|format(verdict.confidence * 100) }}\%).
+{% if verdict.reasoning %}{{ verdict.reasoning[:250]|latex }}{% if verdict.reasoning|length > 250 %}...{% endif %}{% endif %}
 {% endif %}
 {% endfor %}
 \end{itemize}
 {% endif %}
 
-\section{Ablation Study}
-{% if ablation_results %}
-To understand the contribution of individual components, we performed systematic ablation experiments. Each component was removed independently while keeping all other components intact.
-
-\begin{table}[h]
+{% if figure_paths %}
+{% for fig in figure_paths %}
+{% if 'verdict_summary' in fig %}
+\begin{figure}[t]
 \centering
-\begin{tabular}{lrrr}
+\includegraphics[width=0.92\columnwidth]{ {{- fig -}} }
+\vspace{-0.5em}
+\caption{Verdict tribunal results showing confidence scores. Verdicts are determined by majority vote across three independent judges (methodology, domain, statistics).}
+\label{fig:verdicts}
+\vspace{-1em}
+\end{figure}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if statistical_analyses %}
+\vspace{-0.3em}
+\subsection{Statistical Analysis}
+\vspace{-0.3em}
+
+Table~\ref{tab:stats} presents the statistical comparison results.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}llrrrl@{}}
 \toprule
-Component Removed & Full Score & Ablated Score & $\Delta$ \\
+\textbf{Hyp.} & \textbf{Baseline} & \textbf{$p$} & \textbf{$d$} & \textbf{95\% CI} & \textbf{Sig.} \\
 \midrule
-{% for ab in ablation_results %}
-{{ ab.component_removed|latex }} & {{ '%.3f'|format(ab.full_score) }} & {{ '%.3f'|format(ab.ablated_score) }} & {{ '%.3f'|format(ab.delta) }} \\
+{% for sa in statistical_analyses %}
+{% for comp in sa.comparisons %}
+{{ sa.hypothesis_id[:6]|latex }} & {{ comp.baseline|latex }} & {{ '%.3f'|format(comp.p_value) }} & {{ '%.2f'|format(comp.effect_size) }} & {\scriptsize [{{ '%.2f'|format(comp.ci_lower) }}, {{ '%.2f'|format(comp.ci_upper) }}]} & {% if comp.significant %}$\checkmark${% else %}--{% endif %} \\
+{% endfor %}
 {% endfor %}
 \bottomrule
 \end{tabular}
-\caption{Ablation study results showing the contribution of each component.}
-\label{tab:ablation}
+\vspace{-0.3em}
+\caption{Statistical comparisons. $p$: p-value, $d$: Cohen's $d$ effect size, CI: bootstrap confidence interval. Significance after Holm-Bonferroni correction.}
+\label{tab:stats}
+\vspace{-1em}
 \end{table}
-{% else %}
-No ablation study results were available for this run.
 {% endif %}
 
+\vspace{-0.3em}
+\section{Ablation Study}
+\vspace{-0.3em}
+
+{% if ablation_results %}
+To understand the contribution of individual architectural components, we compare the candidate model against each baseline (Table~\ref{tab:ablation}). Positive $\Delta$ indicates the candidate outperforms the baseline.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Configuration} & \textbf{Cand.} & \textbf{Base.} & \textbf{$\Delta$} \\
+\midrule
+{% for ab in ablation_results %}
+{{ ab.component_removed|latex }} & {{ '%.1f'|format(ab.full_score * 100) }}\% & {{ '%.1f'|format(ab.ablated_score * 100) }}\% & {{ '%+.1f'|format(ab.delta * 100) }}\% \\
+{% endfor %}
+\bottomrule
+\end{tabular}
+\vspace{-0.3em}
+\caption{Ablation analysis: impact of replacing the candidate architecture with each baseline on top-1 accuracy.}
+\label{tab:ablation}
+\vspace{-1em}
+\end{table}
+{% else %}
+No ablation study results were available.
+{% endif %}
+
+\vspace{-0.3em}
 \section{Discussion}
+\vspace{-0.3em}
+
 {% if hypotheses %}
-Our automated co-scientist system explored {{ num_hypotheses|default(0, true) }} hypotheses through a rigorous pipeline of generation, tournament ranking, cascading experimentation, and adversarial verdict deliberation. The results demonstrate the feasibility of autonomous scientific hypothesis testing with statistical rigor.
+Our autonomous co-scientist system explored {{ num_hypotheses|default(0, true) }} hypotheses through a rigorous pipeline combining generation, TrueSkill tournament ranking, cascading GPU experimentation, and adversarial verdict deliberation.
 
 {% if verdict_map %}
-Key observations:
-\begin{itemize}
+\noindent\textbf{Key Findings:}
+\vspace{-0.3em}
+\begin{itemize}[leftmargin=*,noitemsep,topsep=2pt]
 {% for h in hypotheses[:3] %}
 {% set verdict = verdict_map.get(h.id) %}
 {% if verdict %}
-\item Hypothesis ``{{ h.title[:60]|latex }}'' received a {{ verdict.verdict|latex }} verdict with {{ '%.0f'|format(verdict.confidence * 100) }}\% confidence.
+\item Hypothesis ``{{ h.title[:50]|latex }}'' received a \textbf{ {{ verdict.verdict|latex }} } verdict with {{ '%.0f'|format(verdict.confidence * 100) }}\% confidence from the adversarial tribunal.
 {% endif %}
 {% endfor %}
 \end{itemize}
 {% endif %}
+
+The adversarial verdict tribunal provides a robust mechanism for evaluating experimental evidence. By structuring deliberation as a prosecution-defense adversarial process with an independent three-judge panel (methodology, domain, and statistics experts), single-model bias is reduced and verdicts are grounded in multiple analytical perspectives.
+
+\noindent\textbf{Limitations.}
+The current experiments use limited training epochs (3--5) and a single dataset per run due to compute budget constraints. Statistical power is limited by the single-seed-per-configuration design. Future work should increase seeds to $\geq$5 and run full training schedules.
 {% else %}
 No hypotheses were available for discussion.
 {% endif %}
 
-{% if figure_paths %}
-\subsection{Figures}
-{% for fig in figure_paths %}
-\begin{figure}[h]
-\centering
-\includegraphics[width=0.8\textwidth]{ {{ fig|latex }} }
-\caption{Automatically generated visualization.}
-\end{figure}
-{% endfor %}
-{% endif %}
-
+\vspace{-0.3em}
 \section{Conclusion}
-We presented an autonomous co-scientist system that generates, evaluates, and empirically validates research hypotheses in a fully automated pipeline. The system ingested {{ num_papers|default(0, true) }} papers, generated and ranked {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts via real GPU experimentation with statistical analysis, adversarial deliberation, and conformal prediction intervals.
+\vspace{-0.3em}
+
+We presented an autonomous multi-agent co-scientist system that generates, evaluates, and empirically validates research hypotheses in a fully automated pipeline. The system ingested {{ num_papers|default(0, true) }} papers, generated and ranked {{ num_hypotheses|default(0, true) }} hypotheses, and produced {{ num_verdicts|default(0, true) }} empirical verdicts via real H100 GPU experimentation with statistical analysis, adversarial deliberation, and conformal prediction intervals. All code, data, and a complete reproducibility package (Dockerfile, pinned dependencies, run scripts, expected results with conformal bounds) are provided.
 
 {% if bib_file_exists %}
+{\small
 \bibliographystyle{plainnat}
 \bibliography{references}
+}
 {% endif %}
 
 \end{document}

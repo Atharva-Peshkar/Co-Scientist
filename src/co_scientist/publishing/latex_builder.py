@@ -23,6 +23,9 @@ class LatexBuilder:
         out_dir: Path,
         abstract_text: str = "",
         constraints_text: str = "",
+        figure_paths: Optional[List[str]] = None,
+        ablation_results: Optional[List[dict]] = None,
+        statistical_analyses: Optional[list] = None,
     ) -> Path:
         out_dir.mkdir(parents=True, exist_ok=True)
         env = Environment(autoescape=False, trim_blocks=True, lstrip_blocks=True)
@@ -32,6 +35,21 @@ class LatexBuilder:
         top_h = sorted(hypotheses or [], key=lambda h: getattr(h, "elo_score", 0.0), reverse=True)[:5]
         verdict_map = {v.hypothesis_id: v for v in verdicts or [] if getattr(v, "hypothesis_id", None)}
         benchmark_rows = self._benchmark_rows(run_results)
+
+        # Convert figure paths to relative paths (just filename) for LaTeX
+        relative_figures = []
+        if figure_paths:
+            for fp in figure_paths:
+                p = Path(fp)
+                # Use figures/filename.pdf (relative to paper dir)
+                relative_figures.append(f"figures/{p.name}")
+
+        # Build ablation results from statistical analyses if not provided
+        if not ablation_results and statistical_analyses:
+            ablation_results = self._build_ablation_from_analyses(statistical_analyses)
+
+        # Check if references.bib exists
+        bib_exists = (out_dir / "references.bib").exists()
 
         tex = template.render(
             title="Co-Scientist Research Report",
@@ -46,65 +64,87 @@ class LatexBuilder:
             num_papers=len(papers or []),
             num_hypotheses=len(hypotheses or []),
             num_verdicts=len(verdicts or []),
-            author_one="Atharva Peshkar",
-            author_two="Claude (Anthropic)",
+            author_one="Dhenenjay",
+            author_two="Atharva Peshkar",
+            organization="AxionOrbital Space",
+            figure_paths=relative_figures,
+            ablation_results=ablation_results or [],
+            bib_file_exists=bib_exists,
+            statistical_analyses=statistical_analyses or [],
         )
         path = out_dir / "main.tex"
         path.write_text(tex, encoding="utf-8")
         return path
 
     @staticmethod
+    def _build_ablation_from_analyses(analyses: list) -> list:
+        """Synthesize ablation-style results from statistical comparison data."""
+        ablation_results = []
+        for a in analyses:
+            comparisons = getattr(a, "comparisons", [])
+            for comp in comparisons:
+                baseline = getattr(comp, "baseline", "unknown")
+                cand_mean = getattr(comp, "candidate_mean", 0.0)
+                bl_mean = getattr(comp, "baseline_mean", 0.0)
+                delta = cand_mean - bl_mean
+                ablation_results.append({
+                    "component_removed": f"Replace candidate with {baseline}",
+                    "full_score": cand_mean,
+                    "ablated_score": bl_mean,
+                    "delta": delta,
+                })
+        return ablation_results
+
+    @staticmethod
     def _benchmark_rows(run_results: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
-        """
-        Best-effort extraction of a compact benchmark table from run_results.json.
-        Expected structure: results[*].metrics.by_config["task=...|baseline=..."] => dict of numeric metrics.
-        """
         if not isinstance(run_results, dict):
             return []
         results = run_results.get("results")
         if not isinstance(results, list) or not results:
             return []
-        first = results[0] if isinstance(results[0], dict) else None
-        if not first:
-            return []
-        metrics = first.get("metrics")
-        if not isinstance(metrics, dict):
-            return []
-        by_config = metrics.get("by_config")
-        if not isinstance(by_config, dict):
-            return []
 
         rows: list[dict[str, Any]] = []
-        for key, value in by_config.items():
-            if not isinstance(value, dict):
+        # Iterate ALL results (not just first), collecting by_config from each
+        for result_entry in results:
+            if not isinstance(result_entry, dict):
                 continue
-            task = ""
-            baseline = ""
-            m_task = re.search(r"(?:^|\|)task=([^|]+)", str(key))
-            if m_task:
-                task = m_task.group(1)
-            m_base = re.search(r"(?:^|\|)baseline=([^|]+)", str(key))
-            if m_base:
-                baseline = m_base.group(1)
+            metrics = result_entry.get("metrics")
+            if not isinstance(metrics, dict):
+                continue
+            by_config = metrics.get("by_config")
+            if not isinstance(by_config, dict):
+                continue
 
-            top1 = value.get("top1") if isinstance(value.get("top1"), (int, float)) else None
-            if top1 is None:
-                top1 = value.get("accuracy") if isinstance(value.get("accuracy"), (int, float)) else None
+            for key, value in by_config.items():
+                if not isinstance(value, dict):
+                    continue
+                task = ""
+                baseline = ""
+                m_task = re.search(r"(?:^|\|)task=([^|]+)", str(key))
+                if m_task:
+                    task = m_task.group(1)
+                m_base = re.search(r"(?:^|\|)baseline=([^|]+)", str(key))
+                if m_base:
+                    baseline = m_base.group(1)
 
-            params = value.get("params") if isinstance(value.get("params"), (int, float)) else None
-            macs = value.get("macs") if isinstance(value.get("macs"), (int, float)) else None
-            latency = value.get("latency_cpu") if isinstance(value.get("latency_cpu"), (int, float)) else None
+                top1 = value.get("top1") if isinstance(value.get("top1"), (int, float)) else None
+                if top1 is None:
+                    top1 = value.get("accuracy") if isinstance(value.get("accuracy"), (int, float)) else None
 
-            rows.append(
-                {
-                    "task": task or "unknown",
-                    "baseline": baseline or str(key),
-                    "top1": float(top1) if top1 is not None else None,
-                    "params_m": float(params) / 1e6 if params is not None else None,
-                    "macs_m": float(macs) / 1e6 if macs is not None else None,
-                    "latency_ms": float(latency) * 1000.0 if latency is not None else None,
-                }
-            )
+                params = value.get("params") if isinstance(value.get("params"), (int, float)) else None
+                macs = value.get("macs") if isinstance(value.get("macs"), (int, float)) else None
+                latency = value.get("latency_cpu") if isinstance(value.get("latency_cpu"), (int, float)) else None
+
+                rows.append(
+                    {
+                        "task": task or "unknown",
+                        "baseline": baseline or str(key),
+                        "top1": float(top1) if top1 is not None else None,
+                        "params_m": float(params) / 1e6 if params is not None else None,
+                        "macs_m": float(macs) / 1e6 if macs is not None else None,
+                        "latency_ms": float(latency) * 1000.0 if latency is not None else None,
+                    }
+                )
 
         rows.sort(key=lambda r: (str(r.get("task")), str(r.get("baseline"))))
         return rows

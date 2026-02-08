@@ -134,6 +134,8 @@ class PaperWriterAgent:
             tex_path = self.builder.build(
                 goal, papers, hypotheses, verdicts, run_results, paper_dir,
                 abstract_text=abstract_text, constraints_text=constraints_text,
+                figure_paths=figure_paths,
+                statistical_analyses=analyses,
             )
         else:
             # Write draft sections to a simple tex file
