@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import {
   ArrowRight, Square, Download, Clock, Zap, DollarSign,
   BookOpen, Search, Brain, Beaker, Play, BarChart3, Scale,
@@ -6,6 +6,8 @@ import {
   MessageSquare, Target, RefreshCw, Send, X, Check,
   ChevronDown, ChevronUp, ExternalLink, Plus,
 } from 'lucide-react'
+
+const GeometricScene = lazy(() => import('./components/GeometricScene.jsx'))
 
 const WS_URL = 'ws://localhost:8000/ws/logs/'
 const LOG_MAX = 2000
@@ -175,8 +177,8 @@ export default function App() {
   if (view === 'idle') {
     return (
       <div className="h-screen flex flex-col bg-[#09090b]">
-        <div className="ambient" />
-        <div className="flex-1 flex items-center justify-center">
+        <Suspense fallback={null}><GeometricScene dimmed={false} /></Suspense>
+        <div className="flex-1 flex items-center justify-center relative z-10">
           <div className="w-full max-w-2xl px-6">
             {/* Header */}
             <div className="enter mb-16 text-center">
@@ -244,7 +246,7 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col bg-[#09090b]">
-      <div className="ambient" />
+      <Suspense fallback={null}><GeometricScene dimmed={true} /></Suspense>
 
       {/* Top bar */}
       <header className="h-12 border-b border-zinc-800/50 flex items-center px-4 gap-4 shrink-0 relative z-10">
