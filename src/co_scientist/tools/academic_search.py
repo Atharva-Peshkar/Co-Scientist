@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from co_scientist.llm.providers import ToolDef
+from co_scientist.utils.resilience import RateLimiter, retry_with_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,11 @@ class AcademicSearchTool:
         self._openalex_email = openalex_email
         self._s2_api_key = semantic_scholar_api_key
 
+        # Per-source rate limiters
+        self._s2_limiter = RateLimiter(requests_per_second=1.0, burst_size=1)
+        self._arxiv_limiter = RateLimiter(requests_per_second=1.0 / 3.0, burst_size=1)  # 1 req/3s
+        self._openalex_limiter = RateLimiter(requests_per_second=10.0, burst_size=10)
+
     # ------------------------------------------------------------------
     # Semantic Scholar
     # ------------------------------------------------------------------
@@ -44,6 +50,7 @@ class AcademicSearchTool:
         try:
             from semanticscholar import SemanticScholar
 
+            self._s2_limiter.acquire()
             sch = SemanticScholar(api_key=self._s2_api_key) if self._s2_api_key else SemanticScholar()
             results = sch.search_paper(
                 query,
@@ -77,6 +84,7 @@ class AcademicSearchTool:
         try:
             from semanticscholar import SemanticScholar
 
+            self._s2_limiter.acquire()
             sch = SemanticScholar(api_key=self._s2_api_key) if self._s2_api_key else SemanticScholar()
             results = sch.get_recommended_papers(
                 paper_id,
@@ -110,6 +118,7 @@ class AcademicSearchTool:
         try:
             from semanticscholar import SemanticScholar
 
+            self._s2_limiter.acquire()
             sch = SemanticScholar(api_key=self._s2_api_key) if self._s2_api_key else SemanticScholar()
             paper = sch.get_paper(
                 paper_id,
@@ -156,6 +165,8 @@ class AcademicSearchTool:
         try:
             import feedparser
 
+            self._arxiv_limiter.acquire()
+
             encoded_query = urllib.parse.quote(query)
             url = (
                 f"http://export.arxiv.org/api/query"
@@ -198,6 +209,7 @@ class AcademicSearchTool:
     ) -> List[Dict[str, Any]]:
         """Search OpenAlex works API."""
         try:
+            self._openalex_limiter.acquire()
             params: Dict[str, Any] = {
                 "search": query,
                 "per_page": max_results,
@@ -205,12 +217,11 @@ class AcademicSearchTool:
             if self._openalex_email:
                 params["mailto"] = self._openalex_email
 
-            resp = requests.get(
+            resp = self._get_with_retry(
                 "https://api.openalex.org/works",
                 params=params,
                 timeout=15,
             )
-            resp.raise_for_status()
             data = resp.json()
 
             papers: List[Dict[str, Any]] = []
@@ -250,6 +261,7 @@ class AcademicSearchTool:
     ) -> List[Dict[str, Any]]:
         """Search OpenAlex with custom sorting (e.g. by citation count)."""
         try:
+            self._openalex_limiter.acquire()
             params: Dict[str, Any] = {
                 "search": query,
                 "per_page": max_results,
@@ -258,12 +270,11 @@ class AcademicSearchTool:
             if self._openalex_email:
                 params["mailto"] = self._openalex_email
 
-            resp = requests.get(
+            resp = self._get_with_retry(
                 "https://api.openalex.org/works",
                 params=params,
                 timeout=15,
             )
-            resp.raise_for_status()
             data = resp.json()
 
             papers: List[Dict[str, Any]] = []
@@ -408,6 +419,15 @@ class AcademicSearchTool:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @retry_with_backoff(max_retries=3, base_delay=2.0, max_delay=30.0)
+    def _get_with_retry(self, url: str, params: Dict[str, Any], timeout: int = 15) -> requests.Response:
+        """HTTP GET with retry on 429 / 5xx."""
+        resp = requests.get(url, params=params, timeout=timeout)
+        if resp.status_code == 429 or resp.status_code >= 500:
+            resp.raise_for_status()
+        resp.raise_for_status()
+        return resp
 
     @staticmethod
     def _reconstruct_abstract(

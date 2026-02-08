@@ -16,214 +16,177 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: #0a0a0a;
+  background: #060609;
   color: #ffffff;
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
+/* ─── Scrollbar ─── */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.15); }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-/* Animated gradient background - Water color swirl */
+/* ─── Animated gradient background (hero only) ─── */
 .gradient-bg {
   position: absolute;
   inset: 0;
-  background: #0a0a12;
+  background: #060609;
   overflow: hidden;
 }
 
-/* Water-like color pools that swirl and merge */
 .gradient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(80px);
-  opacity: 0.85;
+  filter: blur(100px);
+  opacity: 0.6;
   pointer-events: none;
   mix-blend-mode: screen;
 }
 
 .orb-1 {
-  width: 800px;
-  height: 800px;
-  background: radial-gradient(circle, #06b6d4 0%, #0891b2 30%, transparent 70%);
-  top: -300px;
-  left: -200px;
-  animation: water-swirl-1 6s ease-in-out infinite;
+  width: 700px; height: 700px;
+  background: radial-gradient(circle, #06b6d4 0%, transparent 70%);
+  top: -250px; left: -150px;
+  animation: drift-1 8s ease-in-out infinite;
 }
-
 .orb-2 {
-  width: 750px;
-  height: 750px;
-  background: radial-gradient(circle, #ec4899 0%, #db2777 30%, transparent 70%);
-  bottom: -300px;
-  right: -200px;
-  animation: water-swirl-2 5s ease-in-out infinite;
+  width: 600px; height: 600px;
+  background: radial-gradient(circle, #a855f7 0%, transparent 70%);
+  bottom: -200px; right: -150px;
+  animation: drift-2 7s ease-in-out infinite;
 }
-
 .orb-3 {
-  width: 600px;
-  height: 600px;
-  background: radial-gradient(circle, #8b5cf6 0%, #7c3aed 30%, transparent 70%);
-  top: 30%;
-  left: 50%;
-  animation: water-swirl-3 7s ease-in-out infinite;
+  width: 500px; height: 500px;
+  background: radial-gradient(circle, #ec4899 0%, transparent 70%);
+  top: 40%; left: 45%;
+  animation: drift-3 9s ease-in-out infinite;
 }
 
-/* Additional orbs for richer effect */
-.gradient-bg::before {
-  content: '';
-  position: absolute;
-  width: 500px;
-  height: 500px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #f97316 0%, #ea580c 30%, transparent 70%);
-  bottom: 20%;
-  left: -100px;
-  filter: blur(80px);
-  opacity: 0.7;
-  animation: water-swirl-4 8s ease-in-out infinite;
-  mix-blend-mode: screen;
+@keyframes drift-1 {
+  0%, 100% { transform: translate(0,0) scale(1); }
+  50% { transform: translate(120px, 80px) scale(1.1); }
+}
+@keyframes drift-2 {
+  0%, 100% { transform: translate(0,0) scale(1); }
+  50% { transform: translate(-100px, -60px) scale(1.15); }
+}
+@keyframes drift-3 {
+  0%, 100% { transform: translate(-50%,0) scale(1); }
+  50% { transform: translate(-40%, 40px) scale(1.2); }
 }
 
-.gradient-bg::after {
-  content: '';
-  position: absolute;
-  width: 450px;
-  height: 450px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #22d3ee 0%, #06b6d4 30%, transparent 70%);
-  top: 60%;
-  right: 10%;
-  filter: blur(80px);
-  opacity: 0.6;
-  animation: water-swirl-5 6.5s ease-in-out infinite;
-  mix-blend-mode: screen;
-}
-
-@keyframes water-swirl-1 {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  25% { transform: translate(200px, 100px) scale(1.15); }
-  50% { transform: translate(150px, 200px) scale(0.95); }
-  75% { transform: translate(-50px, 120px) scale(1.1); }
-}
-
-@keyframes water-swirl-2 {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  25% { transform: translate(-180px, -120px) scale(1.2); }
-  50% { transform: translate(-100px, -180px) scale(0.9); }
-  75% { transform: translate(100px, -80px) scale(1.15); }
-}
-
-@keyframes water-swirl-3 {
-  0%, 100% { transform: translate(-50%, 0) scale(1); }
-  33% { transform: translate(-30%, 80px) scale(1.3); }
-  66% { transform: translate(-70%, -60px) scale(0.85); }
-}
-
-@keyframes water-swirl-4 {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(150px, -100px) scale(1.25); }
-}
-
-@keyframes water-swirl-5 {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(-120px, -80px) scale(1.2); }
-}
-
-/* Glass morphism panels */
-.glass-panel {
-  background: rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-
+/* ─── Glass ─── */
+.glass { background: rgba(255,255,255,0.03); backdrop-filter: blur(20px); }
+.glass-strong { background: rgba(255,255,255,0.06); backdrop-filter: blur(24px); }
 .glass-input {
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255,255,255,0.04);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255,255,255,0.08);
+  transition: all 0.2s;
+}
+.glass-input:hover { border-color: rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); }
+.glass-input:focus-within { border-color: rgba(0,212,255,0.4); box-shadow: 0 0 0 3px rgba(0,212,255,0.08); }
+
+/* ─── Pipeline node states ─── */
+.node-idle { border-color: rgba(255,255,255,0.1); color: rgba(255,255,255,0.3); }
+.node-active {
+  border-color: #00d4ff;
+  color: #00d4ff;
+  box-shadow: 0 0 20px rgba(0,212,255,0.15), inset 0 0 20px rgba(0,212,255,0.05);
+  animation: node-pulse 2s ease-in-out infinite;
+}
+.node-done { border-color: #00ff88; color: #00ff88; }
+.node-error { border-color: #ef4444; color: #ef4444; }
+
+@keyframes node-pulse {
+  0%, 100% { box-shadow: 0 0 20px rgba(0,212,255,0.15), inset 0 0 20px rgba(0,212,255,0.05); }
+  50% { box-shadow: 0 0 30px rgba(0,212,255,0.25), inset 0 0 30px rgba(0,212,255,0.1); }
 }
 
-.glass-input:hover {
-  border-color: rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.07);
+/* ─── Pipeline connector ─── */
+.connector { height: 2px; background: rgba(255,255,255,0.08); position: relative; }
+.connector-active { background: linear-gradient(90deg, #00ff88, #00d4ff); }
+.connector-active::after {
+  content: '';
+  position: absolute;
+  top: -2px; height: 6px; width: 20px;
+  background: #00d4ff;
+  border-radius: 3px;
+  filter: blur(4px);
+  animation: particle-flow 1.5s linear infinite;
+}
+@keyframes particle-flow {
+  0% { left: -20px; opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
 }
 
-/* Input focus ring */
-.input-focus-ring:focus-within {
-  border-color: rgba(139, 92, 246, 0.5);
-  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.15);
+/* ─── Log entries ─── */
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.log-entry { animation: slide-up 0.2s ease-out; }
+
+/* ─── Hypothesis cards ─── */
+.hyp-card {
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 12px;
+  transition: all 0.3s;
+}
+.hyp-card:hover {
+  border-color: rgba(168,85,247,0.3);
+  background: rgba(168,85,247,0.05);
+  transform: translateY(-2px);
+}
+.hyp-card.winner {
+  border-color: rgba(0,255,136,0.4);
+  background: rgba(0,255,136,0.05);
 }
 
-/* Status indicator pulse */
-@keyframes status-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+/* ─── Score badge ─── */
+.score-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.08);
 }
 
-.status-pulse {
-  animation: status-pulse 2s ease-in-out infinite;
+/* ─── Noise texture ─── */
+.noise-overlay {
+  position: fixed; inset: 0; opacity: 0.012; pointer-events: none; z-index: 9999;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-/* Log entry animation */
-@keyframes slide-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+/* ─── Shimmer loading ─── */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
 }
-
-.log-entry {
-  animation: slide-in 0.3s ease-out;
-}
-
-/* Message bubble styles */
-.message-user {
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-}
-
-.message-assistant {
-  background: rgba(139, 92, 246, 0.1);
-  border-left: 2px solid rgba(139, 92, 246, 0.5);
-  border-radius: 16px;
-}
-
-/* Research progress bar */
-.progress-bar {
-  background: linear-gradient(90deg, #8b5cf6, #ec4899, #3b82f6);
+.shimmer {
+  background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.04) 50%, transparent 100%);
   background-size: 200% 100%;
-  animation: gradient-shift 2s linear infinite;
+  animation: shimmer 2s infinite;
 }
 
+/* ─── Status dot ─── */
+@keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0.4; } }
+.status-live { animation: blink 1.5s ease-in-out infinite; }
+
+/* ─── Progress bar ─── */
+.progress-gradient {
+  background: linear-gradient(90deg, #00d4ff, #a855f7, #ec4899, #00ff88);
+  background-size: 300% 100%;
+  animation: gradient-shift 3s linear infinite;
+}
 @keyframes gradient-shift {
   0% { background-position: 0% 50%; }
-  100% { background-position: 200% 50%; }
-}
-
-/* Subtle noise texture overlay */
-.noise-overlay {
-  position: fixed;
-  inset: 0;
-  opacity: 0.015;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+  100% { background-position: 300% 50%; }
 }

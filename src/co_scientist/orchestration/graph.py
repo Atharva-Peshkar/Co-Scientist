@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TypedDict
 
@@ -99,6 +100,7 @@ class PipelineState(TypedDict, total=False):
 
     # Internal bookkeeping
     research_state: Any  # ResearchState (rich pydantic; not serialized through graph)
+    _resume_after: Optional[str]  # node name to resume after (checkpoint)
 
 
 # ---------------------------------------------------------------------------
@@ -275,11 +277,36 @@ class PipelineNodes:
     def _get_state(self, gs: PipelineState) -> ResearchState:
         return gs["research_state"]
 
-    def _save(self, gs: PipelineState) -> None:
-        self.state_store.save(gs["run_id"], self._get_state(gs))
+    def _save(self, gs: PipelineState, node_name: Optional[str] = None) -> None:
+        state = self._get_state(gs)
+        self.state_store.save(gs["run_id"], state)
+        if node_name:
+            self.state_store.save_checkpoint(gs["run_id"], node_name, state)
+
+    def _should_skip(self, gs: PipelineState, node_name: str) -> bool:
+        """Return True if this node was already completed in a previous run."""
+        resume_after = gs.get("_resume_after")
+        if not resume_after:
+            return False
+        # The ordered node names in the pipeline
+        node_order = [
+            "ingest", "mine_gaps", "supervisor_loop", "experiment_design",
+            "adaptive_execute", "statistical_analysis", "verdict_tribunal",
+            "visualization", "multi_pass_paper", "reproducibility_package",
+            "compile_pdf_remote",
+        ]
+        try:
+            resume_idx = node_order.index(resume_after)
+            current_idx = node_order.index(node_name)
+        except ValueError:
+            return False
+        return current_idx <= resume_idx
 
     # -- node functions --
     def ingest(self, gs: PipelineState) -> dict:
+        if self._should_skip(gs, "ingest"):
+            logger.info("[node] ingest -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] ingest -- Fetching papers for: %s", gs["goal"][:80])
         state = self._get_state(gs)
 
@@ -301,7 +328,7 @@ class PipelineNodes:
         # Deduplicate
         state.papers = self._dedupe_papers(state.papers)
         logger.info("Total papers after dedup: %d", len(state.papers))
-        self._save(gs)
+        self._save(gs, "ingest")
         return {"research_state": state}
 
     @staticmethod
@@ -318,6 +345,9 @@ class PipelineNodes:
         return deduped
 
     def mine_gaps(self, gs: PipelineState) -> dict:
+        if self._should_skip(gs, "mine_gaps"):
+            logger.info("[node] mine_gaps -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] mine_gaps -- Analyzing literature for research gaps...")
         state = self._get_state(gs)
         if self.gap_mining is None:
@@ -331,7 +361,7 @@ class PipelineNodes:
         run_dir = Path(gs["run_dir"])
         _write_literature_review(run_dir, state)
         _write_gap_report(run_dir, state)
-        self._save(gs)
+        self._save(gs, "mine_gaps")
         return {"research_state": state}
 
     def generate(self, gs: PipelineState) -> dict:
@@ -381,17 +411,35 @@ class PipelineNodes:
             self.reflection.memory = self._memory
         pending = [h for h in state.hypotheses if h.status == HypothesisStatus.PENDING]
         logger.info("[node] reflect -- Reviewing %d pending hypotheses...", len(pending))
-        for h in state.hypotheses:
-            if h.status == HypothesisStatus.PENDING:
-                review = self.reflection.run(h, state.papers, constraints=state.constraints, state=state)
+
+        def _review_one(h: Hypothesis) -> ReviewBundle:
+            return self.reflection.run(h, state.papers, constraints=state.constraints, state=state)
+
+        if len(pending) > 1:
+            # Parallel reflection — up to 4 concurrent reviews
+            with ThreadPoolExecutor(max_workers=min(4, len(pending))) as pool:
+                future_to_h = {pool.submit(_review_one, h): h for h in pending}
+                for future in as_completed(future_to_h):
+                    h = future_to_h[future]
+                    try:
+                        review = future.result()
+                        state.reviews.append(review)
+                        h.status = HypothesisStatus.REVIEWED
+                        logger.info("Reviewed: %s", h.title[:60])
+                    except Exception as exc:
+                        logger.warning("Reflection failed for %s: %s", h.title[:40], exc)
+        else:
+            for h in pending:
+                review = _review_one(h)
                 state.reviews.append(review)
                 h.status = HypothesisStatus.REVIEWED
                 logger.info("Reviewed: %s", h.title[:60])
+
         logger.info("Completed %d reviews (total: %d)", len(pending), len(state.reviews))
         return {"research_state": state}
 
     def rank(self, gs: PipelineState) -> dict:
-        logger.info("[node] rank — 🏆 Running Elo tournament (%d matches)...", gs["tournament_matches"])
+        logger.info("[node] rank — Running Elo tournament (%d matches)...", gs["tournament_matches"])
         state = self._get_state(gs)
         prox = self.proximity.run(state.hypotheses)
         matches = self.ranking.run_tournament(
@@ -407,7 +455,7 @@ class PipelineNodes:
         )[:3]
         for h in top:
             logger.info(
-                "   → Top: %s (TrueSkill mu=%.1f, sigma=%.1f, Elo=%.0f)",
+                "   -> Top: %s (TrueSkill mu=%.1f, sigma=%.1f, Elo=%.0f)",
                 h.title[:50], h.trueskill_mu, h.trueskill_sigma, h.elo_score,
             )
         return {"research_state": state}
@@ -433,12 +481,15 @@ class PipelineNodes:
             state.hypotheses, state.reviews, state.matches, constraints=state.constraints,
         )
         state.iteration += 1
-        logger.info("   → Iteration %d complete — meta-review generated", state.iteration)
-        self._save(gs)
+        logger.info("   -> Iteration %d complete — meta-review generated", state.iteration)
+        self._save(gs, "meta_review")
         return {"research_state": state, "iteration": state.iteration}
 
     def supervisor_loop(self, gs: PipelineState) -> dict:
         """Dynamic supervisor-driven orchestration loop."""
+        if self._should_skip(gs, "supervisor_loop"):
+            logger.info("[node] supervisor_loop -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         state = self._get_state(gs)
 
         # Create memory for this run
@@ -477,7 +528,7 @@ class PipelineNodes:
 
         # Persist memory and state
         memory.save()
-        self._save(gs)
+        self._save(gs, "supervisor_loop")
         return {"research_state": state}
 
     def experiment_design(self, gs: PipelineState) -> dict:
@@ -487,6 +538,9 @@ class PipelineNodes:
         the feedback is stored in context memory so the supervisor loop can
         use it to refine hypotheses in future runs.
         """
+        if self._should_skip(gs, "experiment_design"):
+            logger.info("[node] experiment_design -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
 
@@ -573,7 +627,7 @@ class PipelineNodes:
         protocol_path.write_text(header + protocol, encoding="utf-8")
         logger.info("Protocol saved to %s (status: %s)", protocol_path, status_tag)
 
-        self._save(gs)
+        self._save(gs, "experiment_design")
         return {"research_state": state}
 
     def code_and_execute(self, gs: PipelineState) -> dict:
@@ -651,8 +705,8 @@ class PipelineNodes:
             state.verdicts = []
         try:
             _write_analysis_report(run_dir, state)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Report writing failed (non-fatal): %s", exc)
         return {"research_state": state}
 
     def write_paper(self, gs: PipelineState) -> dict:
@@ -661,7 +715,7 @@ class PipelineNodes:
         state = self._get_state(gs)
         if self.paper_writer is None:
             logger.warning("PaperWriterAgent unavailable; skipping paper writing")
-            self._save(gs)
+            self._save(gs, "write_paper")
             return {"research_state": state}
         run_dir = Path(gs["run_dir"])
         top = sorted(
@@ -680,14 +734,17 @@ class PipelineNodes:
             )
             logger.info("   → LaTeX paper written to %s/paper/main.tex", run_dir)
         except Exception as exc:
-            logger.error("   ❌ Paper writing failed: %s", exc)
-        self._save(gs)
+            logger.error("Paper writing failed: %s", exc)
+        self._save(gs, "write_paper")
         return {"research_state": state}
 
     # -- New post-supervisor nodes --
 
     def adaptive_execute(self, gs: PipelineState) -> dict:
         """Execute experiments with Thompson Sampling scheduling and cascading phases."""
+        if self._should_skip(gs, "adaptive_execute"):
+            logger.info("[node] adaptive_execute -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] adaptive_execute -- Running adaptive experiment execution...")
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
@@ -756,6 +813,7 @@ class PipelineNodes:
         state.thompson_state = self.thompson.to_dict()
         self._aggregate_run_results(run_dir)
         logger.info("   -> Completed %d experiment runs", len(runs))
+        self._save(gs, "adaptive_execute")
         return {"research_state": state}
 
     @staticmethod
@@ -771,8 +829,8 @@ class PipelineNodes:
                     for entry in data.get("results", []):
                         if isinstance(entry, dict):
                             all_results.append(entry)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Skipping malformed run_results.json in %s: %s", h_dir, exc)
         if not all_results:
             return
         agg: dict = {}
@@ -796,6 +854,9 @@ class PipelineNodes:
 
     def statistical_analysis(self, gs: PipelineState) -> dict:
         """Run statistical analysis on experiment results."""
+        if self._should_skip(gs, "statistical_analysis"):
+            logger.info("[node] statistical_analysis -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] statistical_analysis -- Analyzing results...")
         import re as _re
         state = self._get_state(gs)
@@ -811,17 +872,27 @@ class PipelineNodes:
             by_config = run.metrics.get("by_config", {}) if isinstance(run.metrics, dict) else {}
             candidate_results: Dict[str, List[float]] = {}
             baseline_results: Dict[str, Dict[str, List[float]]] = {}
+            # Normalize metric names (LLM code uses different names)
+            _ACC_KEYS = {"top1", "accuracy", "test_accuracy", "val_accuracy", "acc"}
+            _PARAM_KEYS = {"params", "parameter_count", "num_params", "total_params"}
+            def _normalize_key(k: str) -> str:
+                if k in _ACC_KEYS:
+                    return "top1"
+                if k in _PARAM_KEYS:
+                    return "params"
+                return k
             for ck, cm in by_config.items():
                 if not isinstance(cm, dict):
                     continue
                 bl_m = _re.search(r"baseline=([^|]+)", str(ck))
                 bl = bl_m.group(1) if bl_m else "unknown"
                 for mk, mv in cm.items():
-                    if isinstance(mv, (int, float)):
+                    if isinstance(mv, (int, float)) and mv != 0:
+                        nk = _normalize_key(mk)
                         if bl == "candidate":
-                            candidate_results.setdefault(mk, []).append(float(mv))
+                            candidate_results.setdefault(nk, []).append(float(mv))
                         else:
-                            baseline_results.setdefault(bl, {}).setdefault(mk, []).append(float(mv))
+                            baseline_results.setdefault(bl, {}).setdefault(nk, []).append(float(mv))
             try:
                 result = self.stats_engine.analyze_hypothesis(candidate_results, baseline_results)
                 comparisons = [
@@ -846,12 +917,16 @@ class PipelineNodes:
         state.statistical_analyses = analyses
         try:
             _write_analysis_report(run_dir, state)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Report writing failed (non-fatal): %s", exc)
+        self._save(gs, "statistical_analysis")
         return {"research_state": state}
 
     def verdict_tribunal_node(self, gs: PipelineState) -> dict:
         """Adversarial verdict tribunal."""
+        if self._should_skip(gs, "verdict_tribunal"):
+            logger.info("[node] verdict_tribunal -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] verdict_tribunal -- Deliberating verdicts...")
         state = self._get_state(gs)
         top = sorted(state.hypotheses, key=lambda h: h.elo_score, reverse=True)[:gs["top_k"]]
@@ -864,10 +939,14 @@ class PipelineNodes:
                 reasoning=f"Tribunal: {len(d.judge_votes)} judges, {len(d.dissenting_opinions)} dissenting.",
             ) for d in deliberations
         ]
+        self._save(gs, "verdict_tribunal")
         return {"research_state": state}
 
     def visualization(self, gs: PipelineState) -> dict:
         """Generate figures."""
+        if self._should_skip(gs, "visualization"):
+            logger.info("[node] visualization -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] visualization -- Generating figures...")
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
@@ -880,10 +959,14 @@ class PipelineNodes:
         except Exception as exc:
             logger.warning("Visualization failed: %s", exc)
             state.figure_paths = []
+        self._save(gs, "visualization")
         return {"research_state": state}
 
     def multi_pass_paper(self, gs: PipelineState) -> dict:
         """Multi-pass paper writing."""
+        if self._should_skip(gs, "multi_pass_paper"):
+            logger.info("[node] multi_pass_paper -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] multi_pass_paper -- Generating paper...")
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
@@ -898,11 +981,14 @@ class PipelineNodes:
             )
         except Exception as exc:
             logger.error("Paper writing failed: %s", exc)
-        self._save(gs)
+        self._save(gs, "multi_pass_paper")
         return {"research_state": state}
 
     def reproducibility_package(self, gs: PipelineState) -> dict:
         """Generate reproducibility package."""
+        if self._should_skip(gs, "reproducibility_package"):
+            logger.info("[node] reproducibility_package -- SKIPPED (resuming)")
+            return {"research_state": self._get_state(gs)}
         logger.info("[node] reproducibility_package -- Generating...")
         state = self._get_state(gs)
         run_dir = Path(gs["run_dir"])
@@ -913,6 +999,7 @@ class PipelineNodes:
             )
         except Exception as exc:
             logger.warning("Reproducibility failed: %s", exc)
+        self._save(gs, "reproducibility_package")
         return {"research_state": state}
 
     def compile_pdf_remote(self, gs: PipelineState) -> dict:

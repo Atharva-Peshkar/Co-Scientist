@@ -7,14 +7,15 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Anthropic-style dark theme colors
-        'oai-bg': '#0d0d0d',
-        'oai-sidebar': '#171717',
-        'oai-card': '#1e1e1e',
-        'oai-border': '#2d2d2d',
-        'oai-hover': '#2a2a2a',
+        // Core dark theme
+        'oai-bg': '#060609',
+        'oai-sidebar': '#0a0a0e',
+        'oai-card': '#0f0f14',
+        'oai-border': '#1a1a22',
+        'oai-hover': '#14141c',
         'oai-text': '#ececec',
         'oai-text-secondary': '#8e8e8e',
+        // Accent colors
         'oai-accent': '#d97706',
         'oai-accent-hover': '#b45309',
         'oai-purple': '#ab68ff',
@@ -27,8 +28,8 @@ export default {
         'lab-amber': '#fbbf24',
       },
       fontFamily: {
-        'sans': ['Söhne', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
-        'mono': ['Söhne Mono', 'Monaco', 'Andale Mono', 'Ubuntu Mono', 'monospace'],
+        'sans': ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        'mono': ['JetBrains Mono', 'Monaco', 'Andale Mono', 'Ubuntu Mono', 'monospace'],
       },
       animation: {
         'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
@@ -36,8 +37,8 @@ export default {
       },
       keyframes: {
         glow: {
-          '0%': { boxShadow: '0 0 5px rgba(16, 163, 127, 0.5)' },
-          '100%': { boxShadow: '0 0 20px rgba(16, 163, 127, 0.8)' },
+          '0%': { boxShadow: '0 0 5px rgba(0, 212, 255, 0.3)' },
+          '100%': { boxShadow: '0 0 20px rgba(0, 212, 255, 0.6)' },
         },
       },
     },

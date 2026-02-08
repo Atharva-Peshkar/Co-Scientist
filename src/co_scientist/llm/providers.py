@@ -16,7 +16,37 @@ import re
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
+from co_scientist.utils.resilience import get_token_tracker
+
 logger = logging.getLogger(__name__)
+
+
+def _record_usage(provider: str, response: Any) -> None:
+    """Extract token counts from a provider response and record them."""
+    tracker = get_token_tracker()
+    if tracker is None:
+        return
+    try:
+        if provider == "claude":
+            usage = getattr(response, "usage", None)
+            if usage:
+                _in = getattr(usage, "input_tokens", 0) or 0
+                _out = getattr(usage, "output_tokens", 0) or 0
+                tracker.record("claude", _in, _out)
+        elif provider == "gemini":
+            meta = getattr(response, "usage_metadata", None)
+            if meta:
+                _in = getattr(meta, "prompt_token_count", 0) or 0
+                _out = getattr(meta, "candidates_token_count", 0) or 0
+                tracker.record("gemini", _in, _out)
+        elif provider == "openai":
+            usage = getattr(response, "usage", None)
+            if usage:
+                _in = getattr(usage, "prompt_tokens", 0) or 0
+                _out = getattr(usage, "completion_tokens", 0) or 0
+                tracker.record("openai", _in, _out)
+    except Exception as exc:
+        logger.debug("Token tracking failed (non-fatal): %s", exc)
 
 # ---------------------------------------------------------------------------
 # Tool definition (provider-agnostic)
@@ -245,6 +275,7 @@ class ClaudeProvider(LLMProvider):
                 response = self.client.messages.create(**payload)
             else:
                 raise
+        _record_usage("claude", response)
         return _extract_text(response)
 
     def _agentic_loop(
@@ -300,6 +331,7 @@ class ClaudeProvider(LLMProvider):
                     response = self.client.messages.create(**payload)
                 else:
                     raise
+            _record_usage("claude", response)
             last_response = response
 
             if response.stop_reason == "end_turn" or response.stop_reason != "tool_use":
@@ -345,6 +377,7 @@ class GeminiProvider(LLMProvider):
         self,
         model: str = "gemini-2.0-flash",
         api_key: Optional[str] = None,
+        timeout_sec: float = 120.0,
         max_output_tokens: int = 4096,
         temperature: float = 0.2,
     ) -> None:
@@ -354,6 +387,7 @@ class GeminiProvider(LLMProvider):
         self._client = genai.Client(api_key=api_key) if api_key else genai.Client()
         self.max_output_tokens = max_output_tokens
         self.default_temperature = temperature
+        self.timeout_sec = timeout_sec
 
     # -- public API ---------------------------------------------------------
 
@@ -393,6 +427,7 @@ class GeminiProvider(LLMProvider):
         except Exception as exc:
             logger.warning("Gemini text generation failed: %s", exc)
             return ""
+        _record_usage("gemini", response)
         try:
             return response.text or ""
         except (AttributeError, ValueError):
@@ -531,6 +566,7 @@ class GeminiProvider(LLMProvider):
             except Exception as exc:
                 logger.warning("Gemini API call failed in agentic loop (round %d): %s", _round, exc)
                 return last_text
+            _record_usage("gemini", response)
             # Check if there are function calls in the response
             has_function_calls = False
             function_call_parts = []
@@ -588,15 +624,21 @@ class OpenAIProvider(LLMProvider):
         self,
         model: str = "gpt-4o",
         api_key: Optional[str] = None,
+        timeout_sec: float = 120.0,
         max_output_tokens: int = 4096,
         temperature: float = 0.2,
     ) -> None:
         from openai import OpenAI
 
         self.model = (model or "").strip()
-        self.client = OpenAI(api_key=api_key) if api_key else OpenAI()
+        self.client = (
+            OpenAI(api_key=api_key, timeout=timeout_sec)
+            if api_key
+            else OpenAI(timeout=timeout_sec)
+        )
         self.max_output_tokens = max_output_tokens
         self.default_temperature = temperature
+        self.timeout_sec = timeout_sec
 
     # -- public API ---------------------------------------------------------
 
@@ -720,6 +762,7 @@ class OpenAIProvider(LLMProvider):
         except Exception as exc:
             logger.warning("OpenAI text generation failed: %s", exc)
             return ""
+        _record_usage("openai", response)
         choice = response.choices[0] if response.choices else None
         if choice and choice.message and choice.message.content:
             return choice.message.content.strip()
@@ -766,6 +809,7 @@ class OpenAIProvider(LLMProvider):
             except Exception as exc:
                 logger.warning("OpenAI API call failed in agentic loop (round %d): %s", _round, exc)
                 return last_text
+            _record_usage("openai", response)
 
             choice = response.choices[0] if response.choices else None
             if choice is None:

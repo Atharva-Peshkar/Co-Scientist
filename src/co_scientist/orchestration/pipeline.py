@@ -3,11 +3,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 from co_scientist.config import Settings
 from co_scientist.models import ResearchState
 from co_scientist.orchestration.graph import PipelineState, build_graph
+from co_scientist.utils.resilience import TokenTracker, set_token_tracker
+from co_scientist.utils.validation import validate_constraints, validate_goal
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +21,51 @@ class CoScientistPipeline:
         self.settings = settings
         self._graph = build_graph(settings)
 
-    def run(self, goal: str, constraints: Dict[str, str], execute_remote: bool = True) -> Tuple[str, ResearchState]:
-        run_id = datetime.utcnow().strftime("run_%Y%m%d_%H%M%S")
-        run_dir = self.settings.run_root / run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
+    def run(
+        self,
+        goal: str,
+        constraints: Dict[str, str],
+        execute_remote: bool = True,
+        resume_run_id: Optional[str] = None,
+        budget_usd: float = 50.0,
+    ) -> Tuple[str, ResearchState]:
+        # -- Input validation --
+        goal = validate_goal(goal)
+        constraints = validate_constraints(constraints)
 
-        state = ResearchState(goal=goal, constraints=constraints)
+        # -- Token budget --
+        def _budget_alert(pct: float, cost: float, budget: float) -> None:
+            logger.warning(
+                "TOKEN BUDGET ALERT: %.0f%% used ($%.2f / $%.2f)",
+                pct, cost, budget,
+            )
+
+        tracker = TokenTracker(budget_usd=budget_usd, budget_alert_callback=_budget_alert)
+        set_token_tracker(tracker)
+
+        # -- Resume or fresh run --
+        if resume_run_id:
+            run_id = resume_run_id
+            run_dir = self.settings.run_root / run_id
+            if not run_dir.exists():
+                raise FileNotFoundError(f"Cannot resume: run directory not found: {run_dir}")
+
+            from co_scientist.orchestration.state_store import StateStore
+            store = StateStore(self.settings.run_root)
+            cp = store.get_latest_checkpoint(run_id)
+            if cp is not None:
+                node_name, state, extra = cp
+                logger.info("Resuming run %s from checkpoint: %s", run_id, node_name)
+            else:
+                state = store.load(run_id)
+                node_name = None
+                logger.info("Resuming run %s from state.json (no checkpoint)", run_id)
+        else:
+            run_id = datetime.utcnow().strftime("run_%Y%m%d_%H%M%S")
+            run_dir = self.settings.run_root / run_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            state = ResearchState(goal=goal, constraints=constraints)
+            node_name = None
 
         initial: PipelineState = {
             "goal": goal,
@@ -35,13 +76,25 @@ class CoScientistPipeline:
             "max_iterations": self.settings.max_iterations,
             "top_k": self.settings.top_k_hypotheses,
             "tournament_matches": self.settings.tournament_matches,
-            "iteration": 0,
+            "iteration": state.iteration,
             "research_state": state,
         }
+
+        # Pass resume info so graph nodes can skip already-completed work
+        if node_name:
+            initial["_resume_after"] = node_name  # type: ignore[typeddict-unknown-key]
 
         compiled = self._graph.compile()
         logger.info("Starting LangGraph pipeline run: %s", run_id)
         result = compiled.invoke(initial)
 
         final_state: ResearchState = result["research_state"]
+
+        # Export token usage summary
+        usage = tracker.summary()
+        logger.info(
+            "Run %s finished — total LLM cost: $%.4f / $%.2f budget",
+            run_id, usage["total_cost_usd"], budget_usd,
+        )
+
         return run_id, final_state
