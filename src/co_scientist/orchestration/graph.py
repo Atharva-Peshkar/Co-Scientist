@@ -282,6 +282,7 @@ class PipelineNodes:
         self.state_store.save(gs["run_id"], state)
         if node_name:
             self.state_store.save_checkpoint(gs["run_id"], node_name, state)
+        self.state_store.prune_checkpoints(gs["run_id"])
 
     def _should_skip(self, gs: PipelineState, node_name: str) -> bool:
         """Return True if this node was already completed in a previous run."""

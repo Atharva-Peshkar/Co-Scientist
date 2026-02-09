@@ -12,9 +12,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import jwt as pyjwt
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
 from pydantic import BaseModel
 
 # Configure logging
@@ -39,17 +42,31 @@ app.add_middleware(
 )
 
 # ---------------------------------------------------------------------------
-# API key authentication
+# API key authentication + Google OAuth + JWT sessions
 # ---------------------------------------------------------------------------
 API_SECRET_KEY = _os.getenv("API_SECRET_KEY")
+GOOGLE_CLIENT_ID = _os.getenv("GOOGLE_CLIENT_ID", "")
+JWT_SECRET = _os.getenv("API_SECRET_KEY", "dev-secret-key-change-in-production")
+JWT_ALGORITHM = "HS256"
 
 
 async def verify_api_key(request: Request):
-    if not API_SECRET_KEY:
+    if not API_SECRET_KEY and not GOOGLE_CLIENT_ID:
         return  # Auth disabled for local development
     auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer ") or auth[7:] != API_SECRET_KEY:
-        raise HTTPException(status_code=401, detail="Invalid API key")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing authorization")
+    token = auth[7:]
+    # Try API key first
+    if API_SECRET_KEY and token == API_SECRET_KEY:
+        return
+    # Try JWT session token
+    try:
+        pyjwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return
+    except Exception:
+        pass
+    raise HTTPException(status_code=401, detail="Invalid credentials")
 
 
 # ---------------------------------------------------------------------------
@@ -104,6 +121,10 @@ runs = _load_runs_db()
 _pending_feedback: Dict[str, List[str]] = {}
 _pending_hypotheses: Dict[str, List[dict]] = {}
 _pending_goal_refinements: Dict[str, str] = {}
+
+# Per-user budget tracking
+_user_budgets: Dict[str, float] = {}  # email -> total_spent_usd
+USER_BUDGET_LIMIT = float(_os.getenv("USER_BUDGET_LIMIT", "100.0"))
 
 
 def get_pending_expert_input(run_id: str) -> Dict[str, Any]:
@@ -196,6 +217,48 @@ async def health_check():
     }
 
 
+# ---------------------------------------------------------------------------
+# Google OAuth endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/api/auth/google")
+async def google_login(body: dict):
+    token = body.get("credential", "")
+    if not token:
+        raise HTTPException(status_code=400, detail="Missing credential")
+    try:
+        idinfo = google_id_token.verify_oauth2_token(
+            token, google_requests.Request(), GOOGLE_CLIENT_ID
+        )
+        email = idinfo.get("email", "")
+        name = idinfo.get("name", "")
+        picture = idinfo.get("picture", "")
+
+        session_token = pyjwt.encode(
+            {"email": email, "name": name, "picture": picture},
+            JWT_SECRET,
+            algorithm=JWT_ALGORITHM,
+        )
+        return {
+            "token": session_token,
+            "user": {"email": email, "name": name, "picture": picture},
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=f"Invalid Google token: {exc}")
+
+
+@app.get("/api/auth/me")
+async def get_current_user(request: Request):
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return {"user": None}
+    try:
+        payload = pyjwt.decode(auth[7:], JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return {"user": payload}
+    except Exception:
+        return {"user": None}
+
+
 # ---- GPU & Instance endpoints ----
 ALL_GPU_TYPES = {
     "gpu_1x_h100_sxm5": {"name": "1x H100 80GB SXM5", "vram": "80GB", "price": "$2.49/hr"},
@@ -265,11 +328,28 @@ async def gpu_availability():
 
 
 @app.post("/api/run", dependencies=[Depends(verify_api_key), Depends(check_rate_limit)])
-async def start_research(request: ResearchRequest, background_tasks: BackgroundTasks):
+async def start_research(request: ResearchRequest, background_tasks: BackgroundTasks, raw_request: Request):
     """
     Start a new research run.
     Returns a run_id that can be used to track progress via WebSocket.
     """
+    # Extract user email from JWT for budget tracking
+    auth = raw_request.headers.get("Authorization", "")
+    user_email = "anonymous"
+    if auth.startswith("Bearer "):
+        try:
+            payload = pyjwt.decode(auth[7:], JWT_SECRET, algorithms=[JWT_ALGORITHM])
+            user_email = payload.get("email", "anonymous")
+        except Exception:
+            pass
+
+    spent = _user_budgets.get(user_email, 0.0)
+    if spent >= USER_BUDGET_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Budget limit reached: ${spent:.2f} / ${USER_BUDGET_LIMIT:.2f}",
+        )
+
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
 
     runs[run_id] = {
@@ -373,6 +453,19 @@ async def get_paper(run_id: str):
 # Expert-in-the-loop endpoints
 # ---------------------------------------------------------------------------
 
+
+def _persist_expert_input(run_id: str) -> None:
+    """Save current pending expert input to disk for crash recovery."""
+    data = {
+        "feedback": _pending_feedback.get(run_id, []),
+        "hypotheses": _pending_hypotheses.get(run_id, []),
+        "goal_refinement": _pending_goal_refinements.get(run_id),
+    }
+    path = OUTPUTS_ROOT / run_id / "expert_input.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 @app.post("/api/run/{run_id}/feedback", dependencies=[Depends(verify_api_key)])
 async def inject_feedback(run_id: str, body: dict):
     """Inject expert feedback mid-run. Stored and picked up by the supervisor
@@ -384,6 +477,7 @@ async def inject_feedback(run_id: str, body: dict):
         raise HTTPException(status_code=400, detail="feedback too long (max 5000 chars)")
     _pending_feedback.setdefault(run_id, []).append(feedback_text)
     logger.info("Expert feedback queued for run %s: %s", run_id, feedback_text[:120])
+    _persist_expert_input(run_id)
     return {"status": "ok", "message": "Feedback queued for next supervisor iteration"}
 
 
@@ -408,6 +502,7 @@ async def inject_hypothesis(run_id: str, body: dict):
     }
     _pending_hypotheses.setdefault(run_id, []).append(hyp_data)
     logger.info("Expert hypothesis queued for run %s: %s", run_id, title[:80])
+    _persist_expert_input(run_id)
     return {"status": "ok", "message": "Hypothesis queued for next supervisor iteration"}
 
 
@@ -426,6 +521,7 @@ async def refine_goal(run_id: str, body: dict):
         raise HTTPException(status_code=400, detail="goal too long (max 2000 chars)")
     _pending_goal_refinements[run_id] = new_goal
     logger.info("Goal refinement queued for run %s: %s", run_id, new_goal[:120])
+    _persist_expert_input(run_id)
     return {"status": "ok", "message": "Goal refinement queued for next supervisor iteration"}
 
 

@@ -62,6 +62,24 @@ class StateStore:
         logger.debug("Checkpoint saved: %s/%s", run_id, node_name)
         return node_path
 
+    def prune_checkpoints(self, run_id: str, keep: int = 5) -> None:
+        """Delete old checkpoints, keeping only the most recent `keep`."""
+        cp_dir = self.root / run_id / "checkpoints"
+        if not cp_dir.exists():
+            return
+        files = sorted(
+            cp_dir.glob("*.json"),
+            key=lambda f: f.stat().st_mtime,
+            reverse=True,
+        )
+        # Never delete latest.json
+        files = [f for f in files if f.name != "latest.json"]
+        for old in files[keep:]:
+            try:
+                old.unlink()
+            except Exception:
+                pass
+
     def get_latest_checkpoint(
         self, run_id: str
     ) -> Optional[Tuple[str, ResearchState, Dict[str, Any]]]:

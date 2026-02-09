@@ -107,6 +107,8 @@ export default function App() {
   const [selectedInstance, setSelectedInstance] = useState(null)
   const [runningInstances, setRunningInstances] = useState([])
   const [wsStatus, setWsStatus] = useState('disconnected')
+  const [user, setUser] = useState(null)
+  const [authToken, setAuthToken] = useState(localStorage.getItem('co_sci_token'))
 
   const ws = useRef(null)
   const timer = useRef(null)
@@ -115,6 +117,69 @@ export default function App() {
   const logEnd = useRef(null)
   const reconnectTimer = useRef(null)
   const reconnectRunId = useRef(null)
+
+  // Check existing auth token on mount
+  useEffect(() => {
+    if (authToken) {
+      fetch('/api/auth/me', { headers: { 'Authorization': 'Bearer ' + authToken } })
+        .then(r => r.json())
+        .then(d => {
+          if (d.user) {
+            setUser(d.user)
+          } else {
+            setAuthToken(null)
+            localStorage.removeItem('co_sci_token')
+          }
+        })
+        .catch(() => {})
+    }
+  }, [])
+
+  // Load Google Identity Services script
+  useEffect(() => {
+    if (document.getElementById('google-signin-script')) return
+    const script = document.createElement('script')
+    script.id = 'google-signin-script'
+    script.src = 'https://accounts.google.com/gsi/client'
+    script.async = true
+    script.onload = () => {
+      if (window.google) {
+        window.google.accounts.id.initialize({
+          client_id: 'YOUR_GOOGLE_CLIENT_ID',
+          callback: handleGoogleLogin,
+        })
+      }
+    }
+    document.head.appendChild(script)
+  }, [])
+
+  function handleGoogleLogin(response) {
+    fetch('/api/auth/google', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: response.credential }),
+    })
+      .then(r => r.json())
+      .then(d => {
+        if (d.token) {
+          setAuthToken(d.token)
+          setUser(d.user)
+          localStorage.setItem('co_sci_token', d.token)
+        }
+      })
+      .catch(err => console.error('Login failed:', err))
+  }
+
+  function handleSignOut() {
+    setAuthToken(null)
+    setUser(null)
+    localStorage.removeItem('co_sci_token')
+  }
+
+  const authHeaders = useMemo(() => {
+    if (!authToken) return {}
+    return { 'Authorization': 'Bearer ' + authToken }
+  }, [authToken])
 
   const addLog = useCallback((lv, msg) => {
     setLogs(p => {
@@ -225,7 +290,7 @@ export default function App() {
       }
       const r = await fetch('/api/run', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(body),
       })
       if (!r.ok) {
@@ -246,7 +311,7 @@ export default function App() {
   function stop() {
     reconnectRunId.current = null
     if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
-    if (runId) fetch(`/api/run/${runId}`, { method: 'DELETE' }).catch(() => {})
+    if (runId) fetch(`/api/run/${runId}`, { method: 'DELETE', headers: { ...authHeaders } }).catch(() => {})
     if (ws.current) ws.current.close()
     clearInterval(timer.current)
     setView('idle')
@@ -305,6 +370,18 @@ export default function App() {
               <p className="text-sm text-zinc-200 max-w-md mx-auto">
                 Describe a research question. The system will search literature, generate hypotheses, run GPU experiments, and write a paper.
               </p>
+              {/* Auth section */}
+              <div className="mt-4">
+                {user ? (
+                  <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-zinc-800/60 border border-zinc-700/40">
+                    {user.picture && <img src={user.picture} alt="" className="w-7 h-7 rounded-full" />}
+                    <span className="text-[12px] text-zinc-300">{user.name}</span>
+                    <button onClick={handleSignOut} className="text-[10px] text-zinc-500 hover:text-zinc-300 transition ml-1">Sign out</button>
+                  </div>
+                ) : (
+                  <GoogleSignInButton />
+                )}
+              </div>
             </div>
 
             {/* Input box with everything inside */}
@@ -707,21 +784,21 @@ export default function App() {
               <div className="space-y-2 flex-1">
                 <IntBtn icon={MessageSquare} label="Send Feedback" active={intervene === 'fb'} onClick={() => setIntervene(intervene === 'fb' ? null : 'fb')} />
                 {intervene === 'fb' && <MiniForm placeholder="Feedback..." color="blue" onSubmit={(v) => {
-                  fetch(`/api/run/${runId}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ feedback: v }) })
+                  fetch(`/api/run/${runId}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ feedback: v }) })
                     .then(() => { addLog('success', 'Feedback sent.'); setIntervene(null) })
                     .catch(e => addLog('error', e.message))
                 }} onCancel={() => setIntervene(null)} />}
 
                 <IntBtn icon={Lightbulb} label="Add Research Idea" active={intervene === 'hyp'} onClick={() => setIntervene(intervene === 'hyp' ? null : 'hyp')} />
                 {intervene === 'hyp' && <MiniHypForm onSubmit={(t, d) => {
-                  fetch(`/api/run/${runId}/hypothesis`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: t, description: d, rationale: d, proposal: t }) })
+                  fetch(`/api/run/${runId}/hypothesis`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ title: t, description: d, rationale: d, proposal: t }) })
                     .then(() => { addLog('success', `Research Idea: ${t}`); setIntervene(null); setHyps(p => [...p, { id: `inj${Date.now()}`, title: t, mu: 25, sigma: 8.333, status: 'injected' }]) })
                     .catch(e => addLog('error', e.message))
                 }} onCancel={() => setIntervene(null)} />}
 
                 <IntBtn icon={Target} label="Refine Goal" active={intervene === 'goal'} onClick={() => setIntervene(intervene === 'goal' ? null : 'goal')} />
                 {intervene === 'goal' && <MiniForm placeholder="New goal..." initial={goal} color="amber" onSubmit={(v) => {
-                  fetch(`/api/run/${runId}/refine-goal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: v }) })
+                  fetch(`/api/run/${runId}/refine-goal`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ goal: v }) })
                     .then(() => { addLog('success', 'Goal refined.'); setGoal(v); setIntervene(null) })
                     .catch(e => addLog('error', e.message))
                 }} onCancel={() => setIntervene(null)} />}
@@ -783,6 +860,21 @@ function MiniForm({ placeholder, color = 'blue', initial = '', onSubmit, onCance
       </div>
     </div>
   )
+}
+
+function GoogleSignInButton() {
+  const btnRef = useRef(null)
+  useEffect(() => {
+    if (window.google && btnRef.current) {
+      window.google.accounts.id.renderButton(btnRef.current, {
+        theme: 'filled_black',
+        size: 'medium',
+        shape: 'pill',
+        text: 'signin_with',
+      })
+    }
+  }, [])
+  return <div ref={btnRef} id="google-signin-btn" />
 }
 
 function MiniHypForm({ onSubmit, onCancel }) {
