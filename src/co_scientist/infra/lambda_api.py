@@ -103,6 +103,39 @@ class LambdaAPIClient:
 
         raise LambdaAPIError(f"{op_name} failed after exhausting retries")
 
+    def get_available_instance_types(self) -> Dict[str, Any]:
+        """Return available instance types with region availability."""
+        return self._request_json(
+            method="GET",
+            path="/instance-types",
+            payload=None,
+            op_name="get_instance_types",
+        )
+
+    def check_gpu_availability(self, gpu_types: List[str]) -> Dict[str, bool]:
+        """Check which of the given GPU types are currently available.
+
+        Returns a dict mapping each type to True/False.
+        """
+        try:
+            data = self.get_available_instance_types()
+            available = {}
+            for gpu in gpu_types:
+                regions = data.get(gpu, {})
+                if isinstance(regions, dict):
+                    has_capacity = any(
+                        region_info.get("instance_type_name") == gpu
+                        for region_info in regions.values()
+                        if isinstance(region_info, dict)
+                    ) if regions else bool(regions)
+                else:
+                    has_capacity = bool(regions)
+                available[gpu] = has_capacity
+            return available
+        except Exception as exc:
+            logger.warning("Failed to check GPU availability: %s", exc)
+            return {gpu: False for gpu in gpu_types}
+
     def launch_instance(self, instance_type: str, region: Optional[str], ssh_key_names: list[str]) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "instance_type_name": instance_type,

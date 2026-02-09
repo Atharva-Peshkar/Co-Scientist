@@ -45,10 +45,20 @@ class CoScientistPipeline:
 
         # -- Override novelty weight from frontend if provided --
         if isinstance(constraints, dict) and 'novelty_weight' in constraints:
-            nw = float(constraints['novelty_weight'])
-            self.settings.novelty_quality_alpha = 1.0 - nw  # higher novelty_weight = lower quality_alpha
+            nw = max(0.0, min(1.0, float(constraints['novelty_weight'])))
+            self.settings.novelty_quality_alpha = 1.0 - nw
             self.settings.novelty_alpha_floor = min(self.settings.novelty_alpha_floor, 1.0 - nw)
             logger.info("Novelty weight set to %.2f (quality_alpha=%.2f, floor=%.2f)", nw, self.settings.novelty_quality_alpha, self.settings.novelty_alpha_floor)
+
+        # -- Configure GPU (beta: 1xH100 or GH200 only, using our Lambda infra) --
+        if isinstance(constraints, dict) and 'gpu' in constraints:
+            ALLOWED_GPUS = {'gpu_1x_h100_sxm5', 'gpu_1x_gh200'}
+            gpu = constraints.get('gpu', 'gpu_1x_h100_sxm5')
+            if gpu not in ALLOWED_GPUS:
+                logger.warning("Invalid GPU type '%s', defaulting to gpu_1x_h100_sxm5", gpu)
+                gpu = 'gpu_1x_h100_sxm5'
+            self.settings.lambda_instance_type = gpu
+            logger.info("GPU: %s", gpu)
 
         # -- Resume or fresh run --
         if resume_run_id:

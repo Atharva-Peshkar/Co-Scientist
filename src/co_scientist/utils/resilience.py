@@ -199,15 +199,21 @@ class TokenTracker:
     def _check_budget(self) -> None:
         if self.budget_usd <= 0 or self._alert_cb is None:
             return
-        cost = self.total_cost_usd
-        pct = cost / self.budget_usd * 100
-        for threshold in (50, 80, 100):
-            if pct >= threshold and threshold not in self._alerted_thresholds:
-                self._alerted_thresholds.add(threshold)
-                try:
-                    self._alert_cb(threshold, cost, self.budget_usd)
-                except Exception as exc:
-                    logger.warning("Budget alert callback failed: %s", exc)
+        # Compute cost and collect alerts under the lock
+        alerts_to_fire = []
+        with self._lock:
+            cost = self._compute_cost()
+            pct = cost / self.budget_usd * 100
+            for threshold in (50, 80, 100):
+                if pct >= threshold and threshold not in self._alerted_thresholds:
+                    self._alerted_thresholds.add(threshold)
+                    alerts_to_fire.append((threshold, cost, self.budget_usd))
+        # Fire callbacks OUTSIDE the lock to prevent deadlock
+        for alert in alerts_to_fire:
+            try:
+                self._alert_cb(*alert)
+            except Exception as exc:
+                logger.warning("Budget alert callback failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------

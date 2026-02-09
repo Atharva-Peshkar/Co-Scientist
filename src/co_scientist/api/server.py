@@ -28,12 +28,14 @@ app = FastAPI(
 )
 
 # CORS middleware for frontend
+import os as _os
+_cors_origins = _os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:4321,http://localhost:5555,http://localhost:8888").split(",")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 # Store active WebSocket connections per run
@@ -138,6 +140,38 @@ async def health_check():
     }
 
 
+# ---- GPU availability endpoint ----
+BETA_GPU_TYPES = {
+    "gpu_1x_h100_sxm5": "1x H100 80GB SXM5",
+    "gpu_1x_gh200": "1x GH200",
+}
+
+@app.get("/api/gpu-availability")
+async def gpu_availability():
+    """Check which beta GPUs are available on Lambda right now."""
+    try:
+        from co_scientist.config import get_settings
+        settings = get_settings()
+        if not settings.lambda_api_key:
+            return {"gpus": [{"id": k, "name": v, "available": False, "reason": "API key not configured"} for k, v in BETA_GPU_TYPES.items()]}
+
+        from co_scientist.infra.lambda_api import LambdaAPIClient
+        client = LambdaAPIClient(api_key=settings.lambda_api_key, base_url="https://cloud.lambdalabs.com/api/v1")
+        availability = client.check_gpu_availability(list(BETA_GPU_TYPES.keys()))
+
+        gpus = []
+        for gpu_id, gpu_name in BETA_GPU_TYPES.items():
+            gpus.append({
+                "id": gpu_id,
+                "name": gpu_name,
+                "available": availability.get(gpu_id, False),
+            })
+        return {"gpus": gpus}
+    except Exception as exc:
+        logger.warning("GPU availability check failed: %s", exc)
+        return {"gpus": [{"id": k, "name": v, "available": False, "reason": str(exc)} for k, v in BETA_GPU_TYPES.items()]}
+
+
 @app.post("/api/run")
 async def start_research(request: ResearchRequest, background_tasks: BackgroundTasks):
     """
@@ -166,18 +200,6 @@ async def start_research(request: ResearchRequest, background_tasks: BackgroundT
 
 # ---- PDF upload endpoint for reference papers ----
 
-@app.post("/api/run/{run_id}/papers")
-async def upload_papers(run_id: str):
-    """Upload reference PDFs for a run. Called before or during a run.
-
-    Papers are saved to the run's output directory and passed to the
-    ingestion pipeline as additional context.
-    """
-    from fastapi import UploadFile, File
-    # This endpoint is a placeholder — the frontend currently sends
-    # filenames via the options dict. Full upload support requires
-    # multipart form handling which will be added in a future version.
-    return {"status": "ok", "message": "Paper upload endpoint ready"}
 
 
 @app.get("/api/run/{run_id}")
@@ -263,9 +285,11 @@ async def get_paper(run_id: str):
 async def inject_feedback(run_id: str, body: dict):
     """Inject expert feedback mid-run. Stored and picked up by the supervisor
     at the start of its next iteration so all agents can incorporate it."""
-    feedback_text = body.get("feedback", "")
+    feedback_text = (body.get("feedback", "") or "").strip()
     if not feedback_text:
         raise HTTPException(status_code=400, detail="feedback field required")
+    if len(feedback_text) > 5000:
+        raise HTTPException(status_code=400, detail="feedback too long (max 5000 chars)")
     _pending_feedback.setdefault(run_id, []).append(feedback_text)
     logger.info("Expert feedback queued for run %s: %s", run_id, feedback_text[:120])
     return {"status": "ok", "message": "Feedback queued for next supervisor iteration"}
@@ -279,9 +303,11 @@ async def inject_hypothesis(run_id: str, body: dict):
     the next supervisor iteration and will participate in ranking,
     reflection, and evolution like any LLM-generated hypothesis.
     """
-    title = body.get("title", "")
+    title = (body.get("title", "") or "").strip()
     if not title:
         raise HTTPException(status_code=400, detail="title field required")
+    if len(title) > 500:
+        raise HTTPException(status_code=400, detail="title too long (max 500 chars)")
     hyp_data = {
         "title": title,
         "description": body.get("description", ""),
@@ -301,9 +327,11 @@ async def refine_goal(run_id: str, body: dict):
     supervisor iteration, causing all subsequent agent calls to work
     towards the updated research direction.
     """
-    new_goal = body.get("goal", "")
+    new_goal = (body.get("goal", "") or "").strip()
     if not new_goal:
         raise HTTPException(status_code=400, detail="goal field required")
+    if len(new_goal) > 2000:
+        raise HTTPException(status_code=400, detail="goal too long (max 2000 chars)")
     _pending_goal_refinements[run_id] = new_goal
     logger.info("Goal refinement queued for run %s: %s", run_id, new_goal[:120])
     return {"status": "ok", "message": "Goal refinement queued for next supervisor iteration"}

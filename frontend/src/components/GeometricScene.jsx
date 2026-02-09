@@ -161,23 +161,6 @@ function MorphingBrain({ mouseRef, dimmed }) {
         />
       </mesh>
 
-      {/* Inner glow core */}
-      <mesh>
-        <icosahedronGeometry args={[1.2, 3]} />
-        <meshBasicMaterial
-          color="#3b82f6"
-          transparent
-          opacity={0.025}
-          depthWrite={false}
-          wireframe
-        />
-      </mesh>
-
-      {/* Tiny bright core */}
-      <mesh>
-        <sphereGeometry args={[0.15, 16, 16]} />
-        <meshBasicMaterial color="#93c5fd" transparent opacity={0.3} />
-      </mesh>
     </group>
   )
 }

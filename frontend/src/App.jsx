@@ -5,11 +5,12 @@ import {
   Image, FileText, Package, Printer, Lightbulb, Swords,
   MessageSquare, Target, RefreshCw, Send, X, Check,
   ChevronDown, ChevronUp, ExternalLink, Plus,
+  Cpu,
 } from 'lucide-react'
 
 const GeometricScene = lazy(() => import('./components/GeometricScene.jsx'))
 
-const WS_URL = 'ws://localhost:8000/ws/logs/'
+const WS_URL = (window.location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + window.location.host + '/ws/logs/'
 const LOG_MAX = 2000
 
 const NODES = [
@@ -63,6 +64,9 @@ export default function App() {
   const [intervene, setIntervene] = useState(null)
   const [novelty, setNovelty] = useState(50)
   const [attachedPapers, setAttachedPapers] = useState([])
+  const [showCompute, setShowCompute] = useState(false)
+  const [selectedGpu, setSelectedGpu] = useState('gpu_1x_h100_sxm5')
+  const [gpuAvailability, setGpuAvailability] = useState(null)
 
   const ws = useRef(null)
   const timer = useRef(null)
@@ -144,7 +148,7 @@ export default function App() {
     timer.current = setInterval(() => setElapsed(Math.floor((Date.now() - t0.current) / 1000)), 1000)
     addLog('system', 'Launching pipeline...')
     try {
-      const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: goal.trim(), options: { novelty_weight: novelty / 100, attached_papers: attachedPapers.map(f => f.name) } }) })
+      const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: goal.trim(), options: { novelty_weight: novelty / 100, gpu: selectedGpu, attached_papers: attachedPapers.map(f => f.name) } }) })
       const d = await r.json()
       if (!d.run_id) throw new Error(d.error || 'Failed')
       setRunId(d.run_id)
@@ -198,7 +202,7 @@ export default function App() {
               </p>
             </div>
 
-            {/* Input with PDF attach inside */}
+            {/* Input box with everything inside */}
             <div className="enter d2 mb-4">
               <div className="bg-zinc-900/90 border border-zinc-700/60 rounded-xl overflow-hidden focus-within:border-zinc-500 focus-within:ring-1 focus-within:ring-blue-500/20 transition-all backdrop-blur-md">
                 <textarea
@@ -209,7 +213,7 @@ export default function App() {
                   className="w-full bg-transparent text-[15px] text-white placeholder:text-zinc-500 px-5 pt-4 pb-2 resize-none focus:outline-none"
                   onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) launch() }}
                 />
-                {/* Attached papers list inside input */}
+                {/* Attached papers */}
                 {attachedPapers.length > 0 && (
                   <div className="px-4 pb-2 flex flex-wrap gap-2">
                     {attachedPapers.map((f, i) => (
@@ -221,50 +225,70 @@ export default function App() {
                     ))}
                   </div>
                 )}
-                <div className="flex items-center justify-between px-4 pb-3">
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-1.5 cursor-pointer text-zinc-400 hover:text-zinc-200 transition">
-                      <FileText size={14} />
-                      <span className="text-[11px]">Attach PDFs</span>
-                      <input
-                        type="file"
-                        accept=".pdf"
-                        multiple
-                        className="hidden"
-                        onChange={e => setAttachedPapers(prev => [...prev, ...Array.from(e.target.files)])}
-                      />
-                    </label>
-                    {/* Novelty inline */}
-                    <div className="flex items-center gap-2 ml-2 pl-3 border-l border-zinc-700/50">
-                      <span className="text-[10px] text-zinc-400">Novelty</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={novelty}
-                        onChange={e => setNovelty(parseInt(e.target.value))}
-                        className="w-20 h-1 rounded-full appearance-none cursor-pointer"
-                        style={{ background: `linear-gradient(to right, #3b82f6 0%, #3b82f6 ${novelty}%, #27272a ${novelty}%, #27272a 100%)` }}
-                      />
-                      <span className="text-[10px] text-blue-400 font-mono w-7">{novelty}%</span>
+
+                {/* GPU picker inside input */}
+                {showCompute && (
+                  <div className="px-4 pb-3">
+                    <div className="border-t border-zinc-800/50 pt-3">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] text-zinc-400 uppercase tracking-wider">Select GPU</span>
+                        {gpuAvailability === null && <span className="text-[10px] text-zinc-600">Checking availability...</span>}
+                      </div>
+                      <div className="flex gap-2">
+                        {[
+                          { id: 'gpu_1x_h100_sxm5', label: '1x H100 80GB', desc: 'Best for most research' },
+                          { id: 'gpu_1x_gh200', label: '1x GH200', desc: 'Unified CPU+GPU memory' },
+                        ].map(gpu => {
+                          const avail = gpuAvailability ? gpuAvailability.find(g => g.id === gpu.id) : null
+                          const isAvailable = avail ? avail.available : true
+                          return (
+                            <button key={gpu.id} onClick={() => isAvailable && setSelectedGpu(gpu.id)} className={`flex-1 py-3 px-3 rounded-lg border text-left transition-all ${selectedGpu === gpu.id ? 'border-blue-500/40 bg-blue-500/10' : isAvailable ? 'border-zinc-700/50 hover:border-zinc-600' : 'border-zinc-800/30 opacity-40 cursor-not-allowed'}`}>
+                              <div className="flex items-center gap-2 mb-1">
+                                <Cpu size={14} className={selectedGpu === gpu.id ? 'text-blue-400' : 'text-zinc-500'} />
+                                <span className={`text-[12px] font-medium ${selectedGpu === gpu.id ? 'text-white' : 'text-zinc-300'}`}>{gpu.label}</span>
+                                {avail && (
+                                  <span className={`text-[9px] px-1.5 py-0.5 rounded ml-auto ${isAvailable ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
+                                    {isAvailable ? 'Available' : 'Unavailable'}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-zinc-500">{gpu.desc}</p>
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
                   </div>
-                  <button
-                    onClick={launch}
-                    disabled={!goal.trim()}
-                    className="flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors disabled:opacity-20 disabled:pointer-events-none"
-                  >
+                )}
+
+                {/* Bottom toolbar */}
+                <div className="flex items-center justify-between px-4 pb-3">
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-1.5 cursor-pointer text-zinc-400 hover:text-zinc-200 transition">
+                      <FileText size={13} />
+                      <span className="text-[11px]">PDF</span>
+                      <input type="file" accept=".pdf" multiple className="hidden" onChange={e => setAttachedPapers(prev => [...prev, ...Array.from(e.target.files)])} />
+                    </label>
+                    <div className="w-px h-3 bg-zinc-700/50" />
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-zinc-400">Novelty</span>
+                      <input type="range" min={0} max={100} value={novelty} onChange={e => setNovelty(parseInt(e.target.value))} className="w-16 h-1 rounded-full appearance-none cursor-pointer" style={{ background: `linear-gradient(to right, #3b82f6 0%, #3b82f6 ${novelty}%, #27272a ${novelty}%, #27272a 100%)` }} />
+                      <span className="text-[10px] text-blue-400 font-mono w-6">{novelty}%</span>
+                    </div>
+                    <div className="w-px h-3 bg-zinc-700/50" />
+                    <button onClick={() => { setShowCompute(!showCompute); if (!gpuAvailability) { fetch('/api/gpu-availability').then(r => r.json()).then(d => setGpuAvailability(d.gpus)).catch(() => {}) } }} className={`flex items-center gap-1.5 text-[11px] transition ${showCompute ? 'text-blue-400' : 'text-zinc-400 hover:text-zinc-200'}`}>
+                      <Cpu size={13} />
+                      <span>{selectedGpu === 'gpu_1x_gh200' ? 'GH200' : 'H100'}</span>
+                    </button>
+                  </div>
+                  <button onClick={launch} disabled={!goal.trim()} className="flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors disabled:opacity-20 disabled:pointer-events-none">
                     Launch <ArrowRight size={14} />
                   </button>
                 </div>
               </div>
-              {/* Dynamic novelty message */}
+              {/* Novelty message */}
               {novelty > 60 && (
-                <div className={`mx-4 mb-3 px-3 py-2 rounded-lg text-[11px] transition-all ${
-                  novelty > 85
-                    ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300'
-                    : 'bg-blue-500/10 border border-blue-500/20 text-blue-300'
-                }`}>
+                <div className={`mt-2 px-3 py-2 rounded-lg text-[11px] transition-all ${novelty > 85 ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300' : 'bg-blue-500/10 border border-blue-500/20 text-blue-300'}`}>
                   {novelty > 85
                     ? '🔬 Maximum exploration — the system will strongly favor cross-disciplinary, unconventional ideas over safe incremental ones. Expect surprising directions.'
                     : novelty > 75
