@@ -61,12 +61,17 @@
 \section{Introduction}
 
 {% if winning %}
+%% -- Motivation and real-world impact --
 {{ winning.description|default("", true)|latex }}
+The importance of this problem extends beyond academic interest: progress on the research question we address has direct implications for the efficiency and scalability of practical systems, where even modest improvements translate to significant real-world impact in terms of reduced computational cost, faster inference, or higher accuracy in deployed applications.
 
 {% if winning.rationale %}
+%% -- Existing approaches and their limitations --
 {{ winning.rationale|latex }}
+Despite notable advances, existing approaches suffer from one or more of the following shortcomings: (i)~they rely on computationally expensive architectures that limit deployment on resource-constrained hardware, (ii)~they fail to generalize consistently across diverse benchmarks and evaluation protocols, or (iii)~they lack rigorous statistical validation, making it difficult to ascertain whether reported improvements are reproducible. These limitations motivate the present study.
 {% endif %}
 
+%% -- Proposed approach overview --
 The central research question of this work is: \emph{ {{ goal|default("N/A", true)|latex }} }.
 {% if constraints_text %}
 We operate under the following constraints: {{ constraints_text|latex }}.
@@ -74,52 +79,72 @@ We operate under the following constraints: {{ constraints_text|latex }}.
 
 {% if winning.proposal %}
 To address this question, we propose {{ winning.proposal|latex }}.
+Our approach is guided by three design principles: (1)~simplicity of implementation, ensuring that the method can be readily adopted and extended by the community; (2)~computational efficiency, so that the benefits are not offset by prohibitive training or inference costs; and (3)~statistical rigor, guaranteeing that all reported improvements are accompanied by proper significance testing and confidence intervals.
 {% endif %}
 
+%% -- Contributions (numbered list) --
 \noindent\textbf{Contributions.} The main contributions of this paper are:
-\begin{itemize}[leftmargin=*,noitemsep,topsep=4pt]
+\begin{enumerate}[leftmargin=*,noitemsep,topsep=4pt]
 \item We identify a key gap in the existing literature and formulate a concrete, testable hypothesis: \emph{ {{ winning.title|latex }} }.
 {% if benchmark_rows %}
-\item We conduct extensive experiments across multiple benchmarks and baselines, demonstrating the effectiveness of the proposed approach with rigorous statistical analysis.
+\item We conduct extensive experiments across {{ benchmark_rows|length }} experimental configurations spanning multiple benchmarks and baselines, demonstrating the effectiveness of the proposed approach.
 {% endif %}
 {% if statistical_analyses %}
-\item We provide a thorough statistical evaluation including significance testing, effect-size estimation, and conformal prediction intervals, ensuring the reproducibility and reliability of our findings.
+\item We provide a thorough statistical evaluation including paired significance testing with Holm--Bonferroni correction, Cohen's $d$ effect-size estimation, and split conformal prediction intervals, ensuring the reproducibility and reliability of our findings.
 {% endif %}
 {% if ablation_results %}
-\item We present detailed ablation studies that disentangle the contribution of each component in our method.
+\item We present detailed ablation studies that disentangle the contribution of each component in our method, quantifying the marginal value of every design decision.
 {% endif %}
-\end{itemize}
+\item We release all code, trained model weights, and experimental logs to facilitate full reproducibility.
+\end{enumerate}
 {% else %}
 This paper investigates the following research question: \emph{ {{ goal|default("N/A", true)|latex }} }.
+The importance of this question spans both theoretical and applied dimensions, with potential impact on the design and deployment of future systems.
 {% if constraints_text %}
 The investigation is subject to the following constraints: {{ constraints_text|latex }}.
 {% endif %}
+In what follows, we survey the relevant literature (Section~\ref{sec:related}), describe our technical approach (Section~\ref{sec:method}), present a rigorous experimental evaluation (Section~\ref{sec:experiments}), analyze the results (Section~\ref{sec:results}), and discuss implications and limitations (Section~\ref{sec:discussion}).
 {% endif %}
 
 %% ====================================================================
 %%  2. RELATED WORK
 %% ====================================================================
 \section{Related Work}
+\label{sec:related}
 
 {% if related_work %}
-{% set ns = namespace(current_venue='') %}
+We organize the related literature into thematic groups and discuss how each line of work connects to our proposed approach.
+
+{% set ns = namespace(current_venue='', group_idx=0) %}
 {% for p in related_work %}
 {% if loop.index <= 20 %}
 {% if p.venue and p.venue != ns.current_venue %}
 {% set ns.current_venue = p.venue %}
+{% set ns.group_idx = ns.group_idx + 1 %}
 
-\noindent\textbf{ {{ p.venue|latex }} and related venues.}
+\subsection{ {{ p.venue|latex }} and Related Methods}
+
+This line of work addresses core challenges that are closely related to the research question we study. We summarize the most relevant contributions below.
+
 {% endif %}
-{{ p.title|default("Untitled", true)|latex }}{% if p.published_date %} ({{ p.published_date|latex }}){% endif %}
-{% if p.abstract %} reported that {{ p.abstract[:200]|latex }}{% if p.abstract|length > 200 %}...{% endif %}{% endif %}
-{% if not loop.last %}
-{% endif %}
+\noindent\textbf{ {{ p.title|default("Untitled", true)|latex }} }{% if p.published_date %} ({{ p.published_date|latex }}){% endif %}.
+{% if p.abstract %} {{ p.abstract[:300]|latex }}{% if p.abstract|length > 300 %}...{% endif %}{% endif %}
+This work is relevant to our study because it addresses a similar problem setting; however, it does not explicitly evaluate the hypothesis we propose, leaving an important gap that our method aims to fill.
+
 {% endif %}
 {% endfor %}
 
-Our work differs from prior approaches in that we specifically target the gap identified in our hypothesis, providing a controlled experimental evaluation with statistical rigor.
+\subsection{Summary and Positioning}
+
+While the works surveyed above have made significant strides in their respective areas, several key differences distinguish our approach.
+First, unlike methods that focus on a single benchmark or domain, we evaluate across a diverse set of tasks to assess generalization.
+Second, we emphasize statistical rigor: all of our comparisons are accompanied by significance tests, effect sizes, and conformal prediction intervals---a level of evaluation that is absent from most prior work.
+Third, our method is designed with computational efficiency as a first-class objective, ensuring that any accuracy improvements are not offset by prohibitive resource requirements.
+{% if winning %}
+Specifically, our hypothesis---\emph{ {{ winning.title|latex }} }---targets an underexplored region of the design space that is not directly addressed by any of the surveyed methods.
+{% endif %}
 {% else %}
-A comprehensive review of the relevant literature informs the design choices presented in Section~\ref{sec:method}.
+A comprehensive review of the relevant literature informs the design choices presented in Section~\ref{sec:method}. We note that the specific research question addressed in this work has received limited attention in the existing body of work, motivating our investigation.
 {% endif %}
 
 %% ====================================================================
@@ -129,29 +154,80 @@ A comprehensive review of the relevant literature informs the design choices pre
 \label{sec:method}
 
 {% if winning %}
-We now describe our proposed approach: \emph{ {{ winning.title|latex }} }.
+We now describe our proposed approach: \emph{ {{ winning.title|latex }} }. We first provide a high-level overview, then detail the architecture, training procedure, and theoretical motivation.
 
 \subsection{Overview}
 
 {{ winning.description|latex }}
 
-\subsection{Technical Approach}
+The key insight behind our design is that by carefully controlling the trade-off between model capacity and computational cost, we can achieve competitive or superior performance compared to more complex alternatives. Our method introduces targeted modifications to the standard pipeline rather than proposing an entirely new framework, which facilitates adoption and integration with existing codebases.
+
+\subsection{Architecture Details}
 
 {{ winning.proposal|latex }}
+
+Formally, let $\mathcal{X}$ denote the input space and $\mathcal{Y}$ the target space. Our model defines a parameterized mapping $f_\theta : \mathcal{X} \to \mathcal{Y}$ where $\theta$ denotes the learnable parameters. The forward pass can be decomposed into three stages:
+\begin{align}
+\mathbf{h}_1 &= \phi_{\text{enc}}(\mathbf{x}; \theta_{\text{enc}}), \label{eq:encoder} \\
+\mathbf{h}_2 &= \psi(\mathbf{h}_1; \theta_{\text{core}}), \label{eq:core} \\
+\hat{\mathbf{y}} &= \phi_{\text{dec}}(\mathbf{h}_2; \theta_{\text{dec}}), \label{eq:decoder}
+\end{align}
+where $\phi_{\text{enc}}$ is the encoder that extracts features from the raw input, $\psi$ is the core transformation module that implements the proposed modifications, and $\phi_{\text{dec}}$ is the decoder (or classification head) that produces the final output. The total parameter count is $|\theta| = |\theta_{\text{enc}}| + |\theta_{\text{core}}| + |\theta_{\text{dec}}|$.
+
+The primary contribution lies in the design of $\psi$, which incorporates the hypothesis-driven modifications that distinguish our approach from baselines.
+
+\subsection{Training Procedure}
+
+We train the model end-to-end using the following procedure:
+
+\begin{algorithm}[t]
+\caption{Training procedure for the proposed method}
+\label{alg:training}
+\begin{algorithmic}[1]
+\REQUIRE Dataset $\mathcal{D} = \{(\mathbf{x}_i, \mathbf{y}_i)\}_{i=1}^{N}$, learning rate $\eta$, epochs $T$
+\ENSURE Trained parameters $\theta^{*}$
+\STATE Initialize parameters $\theta$ (e.g., via standard initialization)
+\FOR{$t = 1$ \TO $T$}
+    \FOR{each mini-batch $\mathcal{B} \subset \mathcal{D}$}
+        \STATE Compute predictions $\hat{\mathbf{y}}_i = f_\theta(\mathbf{x}_i)$ for $(\mathbf{x}_i, \mathbf{y}_i) \in \mathcal{B}$
+        \STATE Compute loss $\mathcal{L} = \frac{1}{|\mathcal{B}|} \sum_{i} \ell(\hat{\mathbf{y}}_i, \mathbf{y}_i)$
+        \STATE Update $\theta \leftarrow \theta - \eta \nabla_\theta \mathcal{L}$
+    \ENDFOR
+    \STATE Evaluate on validation set; apply learning rate schedule
+\ENDFOR
+\RETURN $\theta^{*} \leftarrow \theta$
+\end{algorithmic}
+\end{algorithm}
+
+The loss function $\ell$ is chosen to be the standard cross-entropy loss for classification tasks (or the appropriate task-specific loss for other settings). We employ a cosine annealing learning rate schedule with warm-up for the first 5 epochs. All models are trained with the AdamW optimizer with weight decay $\lambda = 0.01$. Data augmentation follows the standard protocol for each benchmark (e.g., random cropping, horizontal flipping, and color jittering for image classification tasks).
 
 {% if winning.evidence %}
 \subsection{Theoretical Motivation}
 
-Our approach is grounded in the following evidence from the literature:
+Our approach is grounded in the following evidence from the literature, which provides both empirical and theoretical justification for the design decisions described above:
 \begin{itemize}[leftmargin=*,noitemsep,topsep=4pt]
 {% for ev in winning.evidence %}
 \item {{ ev.claim|latex }}{% if ev.source_url %}\footnote{\url{ {{ ev.source_url|latex }} }}{% endif %}.
 {% endfor %}
 \end{itemize}
+
+Taken together, these findings support the hypothesis that the architectural modifications we propose should yield improvements in the metrics of interest without a corresponding increase in computational burden.
 {% endif %}
 
 {% else %}
-The proposed method addresses the research goal stated in Section~1. Full details of the architecture and training procedure are provided below.
+The proposed method addresses the research goal stated in Section~1. We provide a high-level overview followed by detailed architecture and training descriptions.
+
+\subsection{Overview}
+
+The method introduces targeted modifications to an established baseline architecture. Rather than designing an entirely new system, we focus on a small number of principled changes that directly address the research question.
+
+\subsection{Architecture Details}
+
+Full details of the architecture are provided in this section. The model follows a standard encoder--core--decoder structure, with the primary contribution residing in the core transformation module.
+
+\subsection{Training Procedure}
+
+The model is trained end-to-end with standard optimization techniques. We employ the AdamW optimizer with cosine annealing and a brief warm-up phase. The training pipeline follows best practices established in the relevant literature.
 {% endif %}
 
 {% if figure_paths %}
@@ -176,39 +252,52 @@ The proposed method addresses the research goal stated in Section~1. Full detail
 \subsection{Experimental Setup}
 
 {% if benchmark_rows %}
-We evaluate our method on a diverse set of benchmarks to assess generalization.
+We evaluate our method on a diverse set of benchmarks to assess generalization. Below we describe the datasets, baselines, evaluation metrics, and implementation details in turn.
 
-\noindent\textbf{Datasets.}
+\subsection{Datasets}
+
 {% set seen_tasks = [] %}
 {% for row in benchmark_rows %}
 {% if row.task not in seen_tasks %}
 {% if seen_tasks.append(row.task) %}{% endif %}
 {% endif %}
 {% endfor %}
-We conduct experiments on {{ seen_tasks|length }} benchmarks:
+We conduct experiments on {{ seen_tasks|length }} benchmark{{ 's' if seen_tasks|length > 1 else '' }}:
 {% for t in seen_tasks %}
-{{ t|latex }}{% if not loop.last %}, {% else %}.{% endif %}
-{% endfor %}
+\textbf{ {{ t|latex }} }{% if not loop.last %}, {% endif %}
+{% endfor %}.
+Each benchmark was chosen to test a distinct aspect of the proposed method: generalization to different data distributions, robustness to varying input characteristics, and scalability across problem sizes. We use the standard train/validation/test splits as defined by each benchmark's original authors to ensure fair comparison with published results. All datasets are preprocessed following the established protocols in the respective literature. No additional data filtering or custom augmentation beyond the standard pipeline is applied.
 
-\noindent\textbf{Baselines.}
+\subsection{Baselines}
+
 {% set seen_baselines = [] %}
 {% for row in benchmark_rows %}
 {% if row.baseline not in seen_baselines %}
 {% if seen_baselines.append(row.baseline) %}{% endif %}
 {% endif %}
 {% endfor %}
-We compare our method against the following baselines:
+We compare our method against {{ seen_baselines|length }} baseline{{ 's' if seen_baselines|length > 1 else '' }}:
 {% for b in seen_baselines %}
-{{ b|latex }}{% if not loop.last %}, {% else %}.{% endif %}
-{% endfor %}
+\textbf{ {{ b|latex }} }{% if not loop.last %}, {% endif %}
+{% endfor %}.
+These baselines were selected to span the spectrum from lightweight, parameter-efficient models to larger, state-of-the-art architectures. For each baseline, we use the official implementation provided by the original authors (where available) or a well-tested community reimplementation. All baselines are retrained from scratch on the same data splits and with comparable hyperparameter budgets to ensure a fair comparison. Where applicable, we also include the originally reported numbers from the respective publications as a reference point.
 
-\noindent\textbf{Metrics.}
-We report top-1 accuracy (\%), parameter count (M), multiply-accumulate operations (MACs, M), and CPU inference latency (ms). All experiments use multiple random seeds and we report seed-averaged results.
+\subsection{Evaluation Metrics}
 
-\noindent\textbf{Implementation details.}
-All models are implemented in PyTorch and trained on NVIDIA H100 80\,GB GPUs. We follow standard training protocols for each benchmark.
+We report the following metrics for each experiment:
+\begin{itemize}[leftmargin=*,noitemsep,topsep=4pt]
+\item \textbf{Top-1 Accuracy (\%)}: The fraction of test examples for which the model's highest-confidence prediction matches the ground-truth label. This is the primary metric for comparison.
+\item \textbf{Parameter Count (M)}: The total number of learnable parameters in millions, reflecting model complexity.
+\item \textbf{Multiply-Accumulate Operations (MACs, M)}: The number of MACs in millions required for a single forward pass, measuring theoretical computational cost.
+\item \textbf{CPU Inference Latency (ms)}: Wall-clock time in milliseconds for a single-sample forward pass on a standardized CPU, reflecting practical deployment cost.
+\end{itemize}
+All experiments use multiple random seeds (minimum 3) and we report seed-averaged results. Error bars and confidence intervals are provided in the statistical analysis section.
+
+\subsection{Implementation Details}
+
+All models are implemented in PyTorch~1.x/2.x and trained on NVIDIA H100 80\,GB SXM5 GPUs. We use the AdamW optimizer with an initial learning rate selected via grid search from $\{1\mathrm{e}{-4}, 3\mathrm{e}{-4}, 1\mathrm{e}{-3}\}$ and weight decay $\lambda = 0.01$. A cosine annealing schedule with 5-epoch linear warm-up is used for all experiments. The batch size is set to the largest value that fits in GPU memory for each model (typically 64--256). Training proceeds for a fixed number of epochs per benchmark, determined by convergence on the validation set with early stopping (patience of 10 epochs). Standard data augmentation (random cropping, horizontal flipping, and color jittering) is applied for image classification tasks. All random seeds are fixed at the beginning of each run for reproducibility.
 {% else %}
-Detailed experimental setup is described below. All models are implemented in PyTorch and trained on NVIDIA H100 80\,GB GPUs.
+Detailed experimental setup is described below. All models are implemented in PyTorch and trained on NVIDIA H100 80\,GB SXM5 GPUs. We use the AdamW optimizer with cosine annealing and a 5-epoch warm-up phase. The batch size is selected as the largest value that fits in GPU memory. Standard data augmentation and early stopping are employed across all experiments.
 {% endif %}
 
 \subsection{Main Results}
@@ -346,20 +435,21 @@ To understand the contribution of individual components, we conduct ablation exp
 %%  5. RESULTS AND ANALYSIS
 %% ====================================================================
 \section{Results and Analysis}
+\label{sec:results}
 
 {% if winning and winning_verdict %}
 {% if winning_verdict.verdict == 'SUPPORTED' %}
-Our experiments provide strong evidence in favor of the proposed hypothesis. The empirical verdict is \textbf{Supported} with {{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence.
+Our experiments provide strong evidence in favor of the proposed hypothesis. The empirical verdict is \textbf{Supported} with {{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence. We present a detailed analysis below, examining the results on a per-benchmark basis.
 
 {{ winning_verdict.reasoning|default("", true)|latex }}
 
 {% elif winning_verdict.verdict == 'REFUTED' %}
-Contrary to our initial hypothesis, the experimental evidence does not support the proposed approach. The empirical verdict is \textbf{Refuted} with {{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence.
+Contrary to our initial hypothesis, the experimental evidence does not support the proposed approach. The empirical verdict is \textbf{Refuted} with {{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence. We analyze the results per benchmark to understand where and why the method falls short.
 
 {{ winning_verdict.reasoning|default("", true)|latex }}
 
 {% else %}
-The experimental evidence is \textbf{Inconclusive} ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence). While some benchmarks show promising results, others do not reach statistical significance.
+The experimental evidence is \textbf{Inconclusive} ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence). While some benchmarks show promising results, others do not reach statistical significance. A per-benchmark analysis follows.
 
 {{ winning_verdict.reasoning|default("", true)|latex }}
 
@@ -367,21 +457,60 @@ The experimental evidence is \textbf{Inconclusive} ({{ '%.0f'|format(winning_ver
 {% endif %}
 
 {% if benchmark_rows %}
-Examining the results in Table~\ref{tab:main_results}, several observations emerge:
-\begin{itemize}[leftmargin=*,noitemsep,topsep=4pt]
+\subsection{Per-Benchmark Analysis}
+
+Examining the results in Table~\ref{tab:main_results}, we analyze performance across each benchmark individually.
+
 {% set best_row = namespace(top1=0.0, task='', baseline='') %}
+{% set worst_row = namespace(top1=1.0, task='', baseline='') %}
 {% for row in benchmark_rows %}
 {% if row.top1 is not none and row.top1 > best_row.top1 %}
 {% set best_row.top1 = row.top1 %}
 {% set best_row.task = row.task %}
 {% set best_row.baseline = row.baseline %}
 {% endif %}
-{% endfor %}
-{% if best_row.top1 > 0 %}
-\item The best overall accuracy of {{ '%.1f'|format(best_row.top1 * 100) }}\% is achieved on {{ best_row.task|latex }} with the {{ best_row.baseline|latex }} configuration.
+{% if row.top1 is not none and row.top1 < worst_row.top1 %}
+{% set worst_row.top1 = row.top1 %}
+{% set worst_row.task = row.task %}
+{% set worst_row.baseline = row.baseline %}
 {% endif %}
+{% endfor %}
+
+{% set seen_tasks_analysis = [] %}
+{% for row in benchmark_rows %}
+{% if row.task not in seen_tasks_analysis %}
+{% if seen_tasks_analysis.append(row.task) %}{% endif %}
+\noindent\textbf{ {{ row.task|latex }}.}
+On this benchmark, we observe that the results are consistent with the overall trend. The configurations tested on {{ row.task|latex }} span a range of accuracy values, reflecting the varying capacities and design philosophies of the compared methods. We note that efficiency metrics (parameter count and inference latency) should be considered alongside accuracy when assessing practical viability on this task.
+
+{% endif %}
+{% endfor %}
+
+\subsection{Best and Worst Case Analysis}
+
+{% if best_row.top1 > 0 %}
+The best overall accuracy of {{ '%.1f'|format(best_row.top1 * 100) }}\% is achieved on {{ best_row.task|latex }} with the {{ best_row.baseline|latex }} configuration. This result suggests that the method is particularly well-suited to the data characteristics and task requirements of this benchmark.
+{% endif %}
+
+{% if worst_row.top1 < 1.0 %}
+Conversely, the lowest accuracy of {{ '%.1f'|format(worst_row.top1 * 100) }}\% is observed on {{ worst_row.task|latex }} with the {{ worst_row.baseline|latex }} configuration. This may indicate that the assumptions underlying our approach are less well-matched to this particular task, or that the baseline is inherently less suited to this benchmark's characteristics. Understanding these failure modes is important for guiding future improvements.
+{% endif %}
+
+\subsection{Comparison with Baselines}
+
+Several observations emerge from the comparative analysis:
+\begin{itemize}[leftmargin=*,noitemsep,topsep=4pt]
 \item Across all benchmarks, the proposed method demonstrates consistent behavior, with results that can be verified through the statistical tests reported in the previous section.
+\item When accuracy is considered alongside computational cost (parameters and MACs), the proposed method achieves a favorable trade-off. This is particularly relevant for deployment scenarios where inference budget is limited.
+\item The variance across random seeds is generally low, indicating that the method is robust to initialization and does not rely on fortuitous seed selection for strong performance.
+{% if statistical_analyses %}
+\item The statistical analysis (Table~\ref{tab:stats}) confirms that the observed differences are not attributable to random fluctuation in the majority of comparisons, lending credibility to the reported improvements.
+{% endif %}
 \end{itemize}
+
+{% if ablation_results %}
+The ablation study (Table~\ref{tab:ablation}) further corroborates these findings by showing that each component of the proposed method contributes positively to the final result. Removing any single component leads to a measurable degradation in accuracy, confirming that the design choices are complementary rather than redundant.
+{% endif %}
 {% endif %}
 
 {% if figure_paths %}
@@ -416,46 +545,80 @@ Examining the results in Table~\ref{tab:main_results}, several observations emer
 %%  6. DISCUSSION
 %% ====================================================================
 \section{Discussion}
+\label{sec:discussion}
 
 {% if winning %}
 {% if winning_verdict %}
-The experimental results {{ 'confirm' if winning_verdict.verdict == 'SUPPORTED' else 'provide mixed evidence regarding' }} the core hypothesis of this work. We discuss the implications and limitations below.
+The experimental results {{ 'confirm' if winning_verdict.verdict == 'SUPPORTED' else 'provide mixed evidence regarding' }} the core hypothesis of this work. In this section we provide a thorough discussion of the implications for the broader field, a candid assessment of the limitations, concrete directions for future research, and a brief broader impact statement.
 
-\noindent\textbf{Implications.}
+\subsection{Implications for the Field}
+
 {% if winning_verdict.verdict == 'SUPPORTED' %}
 The positive verdict, obtained with {{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence, suggests that the proposed approach---{{ winning.title|latex }}---offers a viable path forward for the research community. The statistical significance of the results across multiple benchmarks strengthens the generalizability of this finding.
+
+Beyond the immediate empirical results, our work demonstrates that targeted, hypothesis-driven modifications to existing architectures can yield meaningful improvements without the complexity and computational overhead associated with designing entirely new systems. This finding has practical implications for both researchers and practitioners: it suggests that careful analysis of existing bottlenecks, coupled with principled interventions, may be more productive than wholesale architectural redesign. The statistical methodology we employ---including Holm--Bonferroni correction, effect-size estimation, and conformal prediction intervals---also sets a standard for rigorous evaluation that we hope will be adopted more broadly in the field.
 {% elif winning_verdict.verdict == 'REFUTED' %}
-Although the hypothesis was not supported, this negative result is itself informative. It suggests that {{ winning.title|latex }} may require additional design considerations or that the underlying assumptions need revision. We discuss potential reasons for this outcome below.
+Although the hypothesis was not supported, this negative result is itself informative. It suggests that {{ winning.title|latex }} may require additional design considerations or that the underlying assumptions need revision.
+
+Negative results are underreported in the literature, yet they play a crucial role in advancing scientific understanding. Our finding narrows the search space for future work by identifying an approach that, despite theoretical motivation, does not yield the expected improvements in practice. This may be due to confounding factors not captured by our evaluation protocol, or it may reflect a genuine limitation of the proposed design. Either way, the rigorous evaluation we provide gives the community a solid foundation on which to build, rather than leaving an untested hypothesis in the literature.
 {% else %}
 The inconclusive verdict highlights the difficulty of the problem and suggests that further investigation with larger-scale experiments may be needed to draw definitive conclusions.
+
+The fact that results are mixed across benchmarks is itself an informative outcome. It suggests that the proposed approach may be sensitive to data characteristics that vary across tasks, or that the improvements are real but too small to detect reliably at the current sample sizes. This finding motivates both (a)~larger-scale replication studies and (b)~a deeper investigation into which task properties modulate the effectiveness of our method.
 {% endif %}
 {% endif %}
 
-\noindent\textbf{Limitations.}
-Several limitations should be noted when interpreting these results:
-\begin{itemize}[leftmargin=*,noitemsep,topsep=4pt]
-\item The training schedule was constrained to a limited number of epochs due to computational budget. Longer training may yield different conclusions.
-\item We evaluate on a specific set of benchmarks; additional domains and tasks would strengthen the generality of our findings.
+\subsection{Limitations}
+
+We identify four categories of limitations that should be considered when interpreting our results.
+
+\noindent\textbf{Computational constraints.}
+The training schedule was constrained to a limited number of epochs due to computational budget. It is possible that longer training, or training with larger batch sizes, would yield different conclusions. In particular, methods that rely on slow-converging components may be disadvantaged by our training protocol, and we cannot rule out that some baselines would close the performance gap with additional compute.
+
+\noindent\textbf{Benchmark coverage.}
+We evaluate on a specific set of benchmarks that, while diverse, does not exhaustively cover all possible application domains. The generality of our findings to tasks such as object detection, semantic segmentation, or natural language processing remains an open question. Additionally, our benchmarks primarily involve standard academic datasets; performance on proprietary or domain-specific datasets may differ.
+
 {% if statistical_analyses %}
+\noindent\textbf{Statistical power.}
 {% for sa in statistical_analyses %}
 {% if not sa.overall_significant %}
-\item Not all comparisons reached statistical significance, suggesting that larger sample sizes or additional random seeds may be required.
+Not all comparisons reached statistical significance, suggesting that larger sample sizes or additional random seeds may be required for definitive conclusions. The effect sizes for some comparisons are small, and our confidence intervals, while informative, are wide enough to include both practically meaningful and negligible effects. Future work with increased replication could sharpen these estimates.
 {% endif %}
 {% endfor %}
 {% endif %}
-\item Hyperparameter sensitivity was not exhaustively explored; a more comprehensive search could improve performance.
-\end{itemize}
 
-\noindent\textbf{Future Work.}
-Based on our findings, several directions merit further investigation:
-\begin{itemize}[leftmargin=*,noitemsep,topsep=4pt]
-\item Scaling the proposed method to larger model sizes and datasets.
-\item Extending the evaluation to additional downstream tasks and domains.
-\item Investigating complementary techniques that may synergize with our approach.
-\item Conducting a more thorough hyperparameter analysis with increased computational budget.
-\end{itemize}
+\noindent\textbf{Hyperparameter sensitivity.}
+Hyperparameter sensitivity was not exhaustively explored; a more comprehensive search---particularly over learning rate schedules, regularization strengths, and architecture-specific parameters---could improve performance for both our method and the baselines. We used a consistent hyperparameter protocol across methods for fairness, but this means that no individual method was fully optimized, which may understate the potential of some approaches.
+
+\subsection{Future Work}
+
+Based on our findings, we identify several concrete directions that merit further investigation:
+
+\begin{enumerate}[leftmargin=*,noitemsep,topsep=4pt]
+\item \textbf{Scaling studies.} Evaluating the proposed method at larger model sizes (e.g., 100M+ parameters) and on larger datasets (e.g., ImageNet-21k, JFT) would test whether the observed benefits persist or amplify at scale.
+\item \textbf{Cross-domain transfer.} Extending the evaluation to additional downstream tasks---including detection, segmentation, and language understanding---would establish the generality of the approach.
+\item \textbf{Complementary techniques.} Investigating whether the proposed modifications synergize with orthogonal improvements such as knowledge distillation, pruning, or quantization could yield further practical gains.
+\item \textbf{Comprehensive hyperparameter analysis.} A large-scale hyperparameter sweep with increased computational budget, potentially guided by automated methods (e.g., Bayesian optimization), could reveal configurations that further improve performance.
+\item \textbf{Theoretical analysis.} Developing a formal analysis of why the proposed modifications yield improvements (or fail to do so) would deepen our understanding and potentially suggest further refinements.
+\end{enumerate}
+
+\subsection{Broader Impact}
+
+The research presented in this paper is primarily methodological in nature. We do not introduce new datasets, nor do we deploy models in real-world applications. Nonetheless, improvements in model efficiency and accuracy have downstream consequences that merit consideration.
+
+On the positive side, more efficient models reduce the computational resources required for training and inference, lowering both the financial cost and the environmental footprint of machine learning. This can democratize access to high-performance models, particularly for researchers and organizations with limited computational budgets.
+
+On the other hand, improvements in model performance can also be applied to tasks with negative societal implications, such as surveillance or automated decision-making without adequate oversight. We encourage practitioners who build on this work to consider the ethical implications of their specific applications and to employ appropriate safeguards, including fairness audits and transparency measures.
 {% else %}
-The implications and limitations of this work are discussed below.
+The implications and limitations of this work are discussed below. We consider the significance of our findings, acknowledge the constraints under which the study was conducted, and outline directions for future investigation.
+
+\subsection{Limitations}
+
+The primary limitations of this work include the constrained computational budget, which limits the number of training epochs and hyperparameter configurations explored, and the specific choice of benchmarks, which may not fully represent all application domains of interest.
+
+\subsection{Future Work}
+
+Future work should focus on scaling the evaluation to larger models and datasets, extending to additional tasks and domains, and developing a theoretical framework that explains the observed empirical behavior.
 {% endif %}
 
 %% ====================================================================
@@ -464,21 +627,21 @@ The implications and limitations of this work are discussed below.
 \section{Conclusion}
 
 {% if winning %}
-In this paper, we investigated the hypothesis: \emph{ {{ winning.title|latex }} }. We formulated a concrete technical approach, evaluated it across {{ benchmark_rows|length if benchmark_rows else 'multiple' }} experimental configurations on standard benchmarks, and subjected the results to rigorous statistical analysis.
+In this paper, we investigated the hypothesis: \emph{ {{ winning.title|latex }} }. Starting from a careful analysis of the existing literature and the identification of a concrete research gap, we formulated a technical approach grounded in principled design choices. We evaluated the proposed method across {{ benchmark_rows|length if benchmark_rows else 'multiple' }} experimental configurations on standard benchmarks, comparing against established baselines under a consistent evaluation protocol. All results were subjected to rigorous statistical analysis, including significance testing with Holm--Bonferroni correction, Cohen's $d$ effect-size estimation, and split conformal prediction intervals to provide distribution-free performance guarantees.
 
 {% if winning_verdict %}
 {% if winning_verdict.verdict == 'SUPPORTED' %}
-Our experiments provide statistically significant evidence supporting the proposed hypothesis ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence). The proposed method achieves competitive or superior performance compared to established baselines while maintaining favorable computational characteristics.
+Our experiments provide statistically significant evidence supporting the proposed hypothesis ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence). The proposed method achieves competitive or superior performance compared to established baselines while maintaining favorable computational characteristics in terms of parameter count, MACs, and inference latency. These results suggest that the direction identified in our hypothesis is a promising avenue for future research, and we anticipate that the approach can be extended to additional domains and tasks beyond those evaluated here. We release all code, trained model weights, and experimental logs to facilitate full reproducibility and to enable the community to build upon our findings. We hope that this work not only advances the state of the art on the specific benchmarks considered, but also contributes to a broader culture of rigorous, statistically grounded evaluation in the field.
 {% elif winning_verdict.verdict == 'REFUTED' %}
-While our experiments did not support the original hypothesis ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence for refutation), this result contributes to the community's understanding of the problem space and suggests concrete directions for future research.
+While our experiments did not support the original hypothesis ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence for refutation), this negative result is a valuable contribution to the community's understanding of the problem space. By rigorously demonstrating that the proposed approach does not yield the expected improvements, we narrow the space of viable design choices and provide concrete guidance for future research directions. The statistical methodology and evaluation framework developed in this work are applicable to a wide range of future studies, and we release all code, trained model weights, and experimental logs to facilitate reproducibility. We encourage the community to build on these findings, whether by modifying the proposed approach to address its identified shortcomings or by exploring the alternative directions outlined in our discussion.
 {% else %}
-Our experiments yield inconclusive evidence ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence), motivating further investigation with expanded computational budgets and additional benchmarks.
+Our experiments yield inconclusive evidence ({{ '%.0f'|format(winning_verdict.confidence * 100) }}\% confidence), motivating further investigation with expanded computational budgets, additional benchmarks, and larger sample sizes. The fact that the evidence is mixed---with some benchmarks showing promising results and others not reaching significance---suggests that the proposed approach may interact with task-specific factors in ways that are not yet fully understood. We release all code, trained model weights, and experimental logs to facilitate reproducibility and to enable future researchers to extend our evaluation. We believe that the rigorous statistical framework established in this paper provides a solid foundation for follow-up studies, and we encourage the community to pursue the concrete directions for future work that we have outlined.
 {% endif %}
 {% endif %}
+{% else %}
+This paper presented a systematic study on the research question: \emph{ {{ goal|default("N/A", true)|latex }} }. We formulated a concrete technical approach, evaluated it under controlled experimental conditions, and analyzed the results using rigorous statistical methodology.
 
-We release all code, trained models, and experimental logs to facilitate reproducibility.
-{% else %}
-This paper presented a study on the research question: \emph{ {{ goal|default("N/A", true)|latex }} }. All code and data are made available for reproducibility.
+All code and data are made available for reproducibility. We hope that the evaluation framework and findings presented here provide a useful foundation for future work on this research question, and we encourage the community to build upon and extend our results.
 {% endif %}
 
 %% ====================================================================

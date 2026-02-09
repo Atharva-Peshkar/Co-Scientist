@@ -84,6 +84,42 @@ const GPU_TIME_ESTIMATES = {
   gpu_1x_a6000: '~2.5 hrs',
 }
 
+const PHASE_DESCRIPTIONS = {
+  literature_ingestion: 'Searching academic databases for relevant papers...',
+  gap_mining: 'Analyzing literature for unexplored research directions...',
+  hypothesis_generation: 'Generating and evaluating research ideas...',
+  experiment_design: 'Designing experiments to test top ideas...',
+  experiment_execution: 'Running experiments on GPU...',
+  statistical_analysis: 'Analyzing experimental results...',
+  verdict_analysis: 'Evaluating evidence and forming conclusions...',
+  visualization: 'Generating figures and visualizations...',
+  paper_writing: 'Writing the research paper...',
+  reproducibility: 'Building reproducibility package...',
+  compiling: 'Compiling LaTeX to PDF...',
+  complete: 'Pipeline finished successfully.',
+}
+
+function classifyLog(msg) {
+  if (!msg) return null
+  if (/HTTP Request:|httpx|httpcore/i.test(msg)) return null
+  if (/Semantic Scholar.*warning|rate.?limit|retry/i.test(msg)) return null
+  if (/DEBUG|TRACE|urllib3|connectionpool/i.test(msg)) return null
+  if (/^Retrying|^Waiting|^Sleeping/i.test(msg)) return null
+  if (/Phase:/i.test(msg)) return { type: 'phase', label: msg.replace(/^Phase:\s*/, '').replace(/_/g, ' '), color: 'blue' }
+  if (/Found (\d+) papers?|Fetched (\d+) results?|Retrieved (\d+)/i.test(msg)) return { type: 'papers', label: msg, color: 'blue' }
+  if (/(?:Generated|Parsed) (\d+) hypotheses/i.test(msg)) return { type: 'ideas', label: msg, color: 'amber' }
+  if (/Match:.*vs/i.test(msg)) return { type: 'comparison', label: msg, color: 'violet' }
+  if (/experiment|running.*GPU|adaptive.*execute/i.test(msg)) return { type: 'experiment', label: msg, color: 'emerald' }
+  if (/paper|writing|compil|LaTeX/i.test(msg)) return { type: 'paper', label: msg, color: 'cyan' }
+  if (/error/i.test(msg)) return { type: 'error', label: msg, color: 'red' }
+  if (/complete|success|finish/i.test(msg)) return { type: 'success', label: msg, color: 'emerald' }
+  if (/gap|mining|unexplored/i.test(msg)) return { type: 'gap', label: msg, color: 'purple' }
+  if (/rank|score|evaluat/i.test(msg)) return { type: 'rank', label: msg, color: 'amber' }
+  if (/Connected|Launching|Reconnecting/i.test(msg)) return { type: 'system', label: msg, color: 'violet' }
+  if (msg.length > 20) return { type: 'info', label: msg, color: 'zinc' }
+  return null
+}
+
 /* ═══ APP ═══ */
 
 export default function App() {
@@ -111,6 +147,8 @@ export default function App() {
   const [wsStatus, setWsStatus] = useState('disconnected')
   const [user, setUser] = useState(null)
   const [authToken, setAuthToken] = useState(null)
+  const [foundPapers, setFoundPapers] = useState([])
+  const [expandedIdea, setExpandedIdea] = useState(null)
 
   const ws = useRef(null)
   const timer = useRef(null)
@@ -175,6 +213,28 @@ export default function App() {
     if (msg.includes('HTTP Request: POST')) {
       setCalls(p => p + 1)
       setCost(p => p + 0.003)
+    }
+    const paperMatch = msg.match(/(?:Title|Paper|Found):\s*["']?(.{10,120})["']?/i)
+    if (paperMatch) {
+      const title = paperMatch[1].replace(/["']+$/, '').trim()
+      if (title.length > 10) {
+        setFoundPapers(p => {
+          if (p.some(pp => pp.title === title)) return p
+          return [...p, { id: `p${Date.now()}${Math.random()}`, title, ts: new Date() }]
+        })
+      }
+    }
+    const bulkPaperMatch = msg.match(/Found (\d+) papers?/i)
+    if (bulkPaperMatch) {
+      const count = parseInt(bulkPaperMatch[1])
+      setFoundPapers(p => {
+        if (p.length >= count) return p
+        const newPapers = []
+        for (let i = p.length; i < Math.min(count, p.length + 10); i++) {
+          newPapers.push({ id: `bp${Date.now()}${i}`, title: `Paper ${i + 1} (loading...)`, ts: new Date(), placeholder: true })
+        }
+        return [...p, ...newPapers]
+      })
     }
   }, [])
 
@@ -241,6 +301,7 @@ export default function App() {
     if (!goal.trim()) return
     setLogs([]); setHyps([]); setComparisons([]); setCalls(0); setCost(0); setPaper(false)
     setPhase(null); setProgress(0); setDone(new Set()); prev.current = null
+    setFoundPapers([]); setExpandedIdea(null)
     setView('running')
     t0.current = Date.now()
     setElapsed(0)
@@ -347,7 +408,7 @@ export default function App() {
                   <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-zinc-800/60 border border-zinc-700/40">
                     {user.picture && <img src={user.picture} alt="" className="w-7 h-7 rounded-full" referrerPolicy="no-referrer" />}
                     <span className="text-[12px] text-zinc-300">{user.name}</span>
-                    <button onClick={handleSignOut} className="text-[10px] text-zinc-500 hover:text-zinc-300 transition ml-1">Sign out</button>
+                    <button onClick={handleSignOut} className="text-[10px] text-zinc-300 hover:text-zinc-300 transition ml-1">Sign out</button>
                   </div>
                 ) : (
                   <button onClick={handleGoogleLogin} className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-zinc-800 text-[13px] font-medium hover:bg-zinc-100 transition shadow-sm">
@@ -366,7 +427,7 @@ export default function App() {
                   onChange={e => setGoal(e.target.value)}
                   placeholder="e.g. Investigate whether attention mechanisms improve robustness in ultra-lightweight CNNs..."
                   rows={3}
-                  className="w-full bg-transparent text-[15px] text-white placeholder:text-zinc-500 px-5 pt-4 pb-2 resize-none focus:outline-none"
+                  className="w-full bg-transparent text-[15px] text-white placeholder:text-zinc-300 px-5 pt-4 pb-2 resize-none focus:outline-none"
                   onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) launch() }}
                 />
                 {/* Attached papers */}
@@ -392,7 +453,7 @@ export default function App() {
                         <div className="mb-3">
                           <div className="flex items-center gap-1.5 mb-2">
                             <Server size={11} className="text-emerald-500" />
-                            <span className="text-[10px] text-zinc-400 uppercase tracking-wider font-medium">Running Instances</span>
+                            <span className="text-[10px] text-zinc-200 uppercase tracking-wider font-medium">Running Instances</span>
                           </div>
                           <div className="space-y-1.5">
                             {runningInstances.map(inst => {
@@ -419,18 +480,18 @@ export default function App() {
                                   <Server size={13} className={selectedInstance?.id === inst.id ? 'text-emerald-400' : 'text-zinc-300'} />
                                   <div className="flex-1 min-w-0">
                                     <div className="flex items-center gap-2">
-                                      <span className={`text-[12px] font-medium ${selectedInstance?.id === inst.id ? 'text-white' : isInUse ? 'text-zinc-500' : 'text-zinc-300'}`}>
+                                      <span className={`text-[12px] font-medium ${selectedInstance?.id === inst.id ? 'text-white' : isInUse ? 'text-zinc-300' : 'text-zinc-300'}`}>
                                         {friendlyGpuName(inst.instance_type)}
                                       </span>
                                       {isInUse ? (
-                                        <span className="flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-500 ml-auto">In use <Lock size={8} /></span>
+                                        <span className="flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 ml-auto">In use <Lock size={8} /></span>
                                       ) : (
                                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400">Active</span>
                                       )}
                                     </div>
                                     <div className="flex items-center gap-3 mt-0.5">
-                                      <span className="text-[10px] text-zinc-500 font-mono">{inst.ip || 'N/A'}</span>
-                                      {inst.region && <span className="text-[10px] text-zinc-600">{inst.region}</span>}
+                                      <span className="text-[10px] text-zinc-300 font-mono">{inst.ip || 'N/A'}</span>
+                                      {inst.region && <span className="text-[10px] text-zinc-400">{inst.region}</span>}
                                     </div>
                                   </div>
                                 </button>
@@ -445,9 +506,9 @@ export default function App() {
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center gap-1.5">
                             <Cpu size={11} className="text-blue-400" />
-                            <span className="text-[10px] text-zinc-400 uppercase tracking-wider font-medium">Available to Launch</span>
+                            <span className="text-[10px] text-zinc-200 uppercase tracking-wider font-medium">Available to Launch</span>
                           </div>
-                          {gpuAvailability === null && <span className="text-[10px] text-zinc-600">Checking...</span>}
+                          {gpuAvailability === null && <span className="text-[10px] text-zinc-400">Checking...</span>}
                         </div>
                         <div className="space-y-1.5">
                           {GPU_TYPES.map(gpu => {
@@ -476,10 +537,10 @@ export default function App() {
                                 <Cpu size={13} className={isSelected ? 'text-blue-400' : 'text-zinc-300'} />
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
-                                    <span className={`text-[12px] font-medium ${isSelected ? 'text-white' : isLocked ? 'text-zinc-500' : 'text-zinc-300'}`}>{gpu.label}</span>
-                                    <span className="text-[10px] text-zinc-600">{gpu.vram}</span>
+                                    <span className={`text-[12px] font-medium ${isSelected ? 'text-white' : isLocked ? 'text-zinc-300' : 'text-zinc-300'}`}>{gpu.label}</span>
+                                    <span className="text-[10px] text-zinc-400">{gpu.vram}</span>
                                     {isLocked ? (
-                                      <span className="flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-500 ml-auto">
+                                      <span className="flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 ml-auto">
                                         In use <Lock size={8} />
                                       </span>
                                     ) : (
@@ -490,7 +551,7 @@ export default function App() {
                                       </span>
                                     )}
                                   </div>
-                                  <span className="text-[10px] text-zinc-500">{gpu.price}</span>
+                                  <span className="text-[10px] text-zinc-300">{gpu.price}</span>
                                 </div>
                               </button>
                             )
@@ -505,14 +566,14 @@ export default function App() {
                 {/* Bottom toolbar */}
                 <div className="flex items-center justify-between px-4 pb-3">
                   <div className="flex items-center gap-2">
-                    <label className="flex items-center gap-1.5 cursor-pointer text-zinc-400 hover:text-zinc-200 transition">
+                    <label className="flex items-center gap-1.5 cursor-pointer text-zinc-200 hover:text-zinc-200 transition">
                       <FileText size={13} />
                       <span className="text-[11px]">PDF</span>
                       <input type="file" accept=".pdf" multiple className="hidden" onChange={e => setAttachedPapers(prev => [...prev, ...Array.from(e.target.files)])} />
                     </label>
                     <div className="w-px h-3 bg-zinc-700/50" />
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] text-zinc-400">Novelty</span>
+                      <span className="text-[10px] text-zinc-200">Novelty</span>
                       <input type="range" min={0} max={100} value={novelty} onChange={e => setNovelty(parseInt(e.target.value))} className="w-16 h-1 rounded-full appearance-none cursor-pointer" style={{ background: `linear-gradient(to right, #3b82f6 0%, #3b82f6 ${novelty}%, #27272a ${novelty}%, #27272a 100%)` }} />
                       <span className="text-[10px] text-blue-400 font-mono w-6">{novelty}%</span>
                     </div>
@@ -523,15 +584,15 @@ export default function App() {
                         fetch('/api/gpu-availability').then(r => r.json()).then(d => setGpuAvailability(d.gpus)).catch(() => {})
                       }
                       fetch('/api/running-instances').then(r => r.json()).then(d => setRunningInstances(d.instances || [])).catch(() => {})
-                    }} className={`flex items-center gap-1.5 text-[11px] transition ${showCompute ? 'text-blue-400' : 'text-zinc-400 hover:text-zinc-200'}`}>
+                    }} className={`flex items-center gap-1.5 text-[11px] transition ${showCompute ? 'text-blue-400' : 'text-zinc-200 hover:text-zinc-200'}`}>
                       <Cpu size={13} />
                       <span>{selectedInstance ? 'Reuse' : (GPU_TYPES.find(g => g.id === selectedGpu)?.label || 'GPU')}</span>
                     </button>
                   </div>
                   <div className="flex items-center gap-3">
                     {(selectedGpu || selectedInstance) && (
-                      <span className="text-[10px] text-zinc-500 flex items-center gap-1">
-                        <Clock size={10} className="text-zinc-600" />
+                      <span className="text-[10px] text-zinc-300 flex items-center gap-1">
+                        <Clock size={10} className="text-zinc-400" />
                         {selectedInstance ? '~1 hr (reuse)' : (GPU_TIME_ESTIMATES[selectedGpu] || '~2 hrs')}
                       </span>
                     )}
@@ -562,7 +623,7 @@ export default function App() {
                   className="w-full text-left px-4 py-3 rounded-lg border border-transparent hover:border-zinc-600 hover:bg-zinc-800/50 transition-all group"
                 >
                   <div className="flex items-center gap-3">
-                    <ArrowRight size={12} className="text-zinc-400 group-hover:text-blue-400 transition-colors shrink-0" />
+                    <ArrowRight size={12} className="text-zinc-200 group-hover:text-blue-400 transition-colors shrink-0" />
                     <span className="text-[13px] text-zinc-200 group-hover:text-white transition-colors">{ex}</span>
                   </div>
                 </button>
@@ -583,7 +644,8 @@ export default function App() {
       <Suspense fallback={null}><GeometricScene dimmed={true} /></Suspense>
 
       {/* Top bar */}
-      <header className="h-12 border-b border-zinc-800/50 flex items-center px-4 gap-4 shrink-0 relative z-10">
+      <header className="border-b border-zinc-800/50 flex flex-col shrink-0 relative z-10">
+        <div className="h-12 flex items-center px-4 gap-4">
         <div className="flex items-center gap-2.5">
           <div className={`w-2 h-2 rounded-full ${isComplete ? 'bg-emerald-500' : 'bg-blue-500 pulse'}`} />
           <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-[0.15em]">Co-Scientist</span>
@@ -596,17 +658,17 @@ export default function App() {
           }`} title={`WebSocket: ${wsStatus}`} />
         )}
         <div className="h-4 w-px bg-zinc-800" />
-        <span className="text-[12px] text-zinc-400 capitalize">{phaseName}</span>
+        <span className="text-[12px] text-zinc-200 capitalize">{phaseName}</span>
         <div className="w-40 h-1 bg-zinc-800 rounded-full overflow-hidden">
           <div className={`h-full rounded-full transition-all duration-700 ${isComplete ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${progress * 100}%` }} />
         </div>
-        <span className="text-[11px] font-mono text-zinc-600">{Math.round(progress * 100)}%</span>
+        <span className="text-[11px] font-mono text-zinc-400">{Math.round(progress * 100)}%</span>
 
         <div className="flex-1" />
 
         <div className="flex items-center gap-4 text-[12px] font-mono">
-          <span className="text-zinc-500 flex items-center gap-1.5"><Clock size={12} className="text-zinc-600" />{fmtTime(elapsed)}</span>
-          <span className="text-zinc-500 flex items-center gap-1.5"><Zap size={12} className="text-zinc-600" />{calls}</span>
+          <span className="text-zinc-300 flex items-center gap-1.5"><Clock size={12} className="text-zinc-400" />{fmtTime(elapsed)}</span>
+          <span className="text-zinc-300 flex items-center gap-1.5"><Zap size={12} className="text-zinc-400" />{calls}</span>
           <span className={`flex items-center gap-1.5 ${cost > 5 ? 'text-amber-400' : 'text-zinc-300'}`}><DollarSign size={12} />${cost.toFixed(2)}</span>
         </div>
 
@@ -619,22 +681,28 @@ export default function App() {
           </a>
         )}
         {!isComplete && (
-          <button onClick={stop} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-zinc-400 text-[11px] hover:bg-zinc-800 transition">
+          <button onClick={stop} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-zinc-200 text-[11px] hover:bg-zinc-800 transition">
             <Square size={10} /> Stop
           </button>
         )}
         {isComplete && (
           <button onClick={() => { setView('idle'); setGoal(''); setRunId(null) }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-zinc-400 text-[11px] hover:bg-zinc-800 transition">
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-zinc-200 text-[11px] hover:bg-zinc-800 transition">
             <Plus size={12} /> New
           </button>
+        )}
+        </div>
+        {phase && PHASE_DESCRIPTIONS[phase] && (
+          <div className="px-4 pb-2 -mt-1">
+            <p className="text-[11px] text-blue-300/80 italic">{PHASE_DESCRIPTIONS[phase]}</p>
+          </div>
         )}
       </header>
 
       <div className="flex-1 flex overflow-hidden relative z-10">
         {/* ─── LEFT: Pipeline ─── */}
         <aside className="w-56 border-r border-zinc-800/50 py-4 px-3 overflow-y-auto shrink-0">
-          <p className="text-[10px] font-medium text-zinc-400 uppercase tracking-widest mb-3 px-2">Pipeline</p>
+          <p className="text-[10px] font-medium text-zinc-200 uppercase tracking-widest mb-3 px-2">Pipeline</p>
           {NODES.map((n, i) => {
             const st = isComplete ? 'done' : done.has(n.id) ? 'done' : n.id === phase ? 'active' : 'idle'
             const Icon = n.icon
@@ -649,18 +717,36 @@ export default function App() {
                     st === 'active' ? 'border-blue-500/40 bg-blue-500/10' :
                     'border-zinc-800 bg-zinc-900/50'
                   }`}>
-                    {st === 'done' ? <Check size={12} className="text-emerald-500" /> : <Icon size={12} className={st === 'active' ? 'text-blue-400' : 'text-zinc-400'} />}
+                    {st === 'done' ? <Check size={12} className="text-emerald-500" /> : <Icon size={12} className={st === 'active' ? 'text-blue-400' : 'text-zinc-200'} />}
                   </div>
                   <span className={`text-[12px] transition-colors duration-500 ${
                     st === 'done' ? 'text-emerald-500/70' :
                     st === 'active' ? 'text-blue-400' :
-                    'text-zinc-400'
+                    'text-zinc-200'
                   }`}>{n.label}</span>
                   {st === 'active' && <div className="w-1.5 h-1.5 rounded-full bg-blue-400 pulse ml-auto" />}
                 </div>
               </div>
             )
           })}
+
+          {/* Papers Found */}
+          {foundPapers.length > 0 && (
+            <div className="mt-4 border-t border-zinc-800/50 pt-3">
+              <div className="flex items-center gap-2 px-2 mb-2">
+                <BookOpen size={12} className="text-blue-400" />
+                <span className="text-[10px] font-medium text-zinc-200 uppercase tracking-widest">Papers Found</span>
+                <span className="ml-auto text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400">{foundPapers.length}</span>
+              </div>
+              <div className="max-h-[200px] overflow-y-auto space-y-1 px-1">
+                {foundPapers.map(p => (
+                  <div key={p.id} className={`px-2 py-1.5 rounded-md text-[11px] leading-snug ${p.placeholder ? 'text-zinc-400 italic' : 'text-zinc-200'} bg-zinc-900/40 border border-zinc-800/30 truncate`}>
+                    {p.title}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </aside>
 
         {/* ─── CENTER ─── */}
@@ -669,74 +755,153 @@ export default function App() {
           <section className="border-b border-zinc-800/50 overflow-auto" style={{ maxHeight: '42%', minHeight: 150 }}>
             <div className="px-5 py-3 flex items-center justify-between sticky top-0 bg-[#09090b]/90 backdrop-blur-sm z-10">
               <div className="flex items-center gap-2">
-                <Lightbulb size={14} className="text-zinc-600" />
+                <Lightbulb size={14} className="text-zinc-400" />
                 <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Research Ideas</span>
-                {hyps.length > 0 && <span className="text-[11px] text-zinc-400 font-mono">{hyps.length}</span>}
+                {hyps.length > 0 && <span className="text-[11px] text-zinc-200 font-mono">{hyps.length}</span>}
               </div>
               {comparisons.length > 0 && (
                 <div className="flex items-center gap-1.5">
-                  <Swords size={12} className="text-zinc-600" />
-                  <span className="text-[11px] text-zinc-400 font-mono">{comparisons.length} comparisons</span>
+                  <Swords size={12} className="text-zinc-400" />
+                  <span className="text-[11px] text-zinc-200 font-mono">{comparisons.length} comparisons</span>
                 </div>
               )}
             </div>
             <div className="px-5 pb-3">
               {hyps.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-[13px] text-zinc-500">Waiting for hypotheses...</p>
+                <div className="py-6 space-y-3">
+                  {[1, 2, 3].map(i => (
+                    <div key={i} className="rounded-lg border border-zinc-800/40 bg-zinc-900/30 p-4 animate-pulse">
+                      <div className="flex items-center gap-3">
+                        <div className="w-6 h-6 rounded-md bg-zinc-800/80" />
+                        <div className="flex-1 space-y-2">
+                          <div className="h-3 bg-zinc-800/80 rounded w-3/4" />
+                          <div className="h-2 bg-zinc-800/60 rounded w-1/2" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-zinc-300 text-center mt-2">Generating research ideas...</p>
                 </div>
               ) : (
-                <table className="w-full">
-                  <thead><tr className="text-left">
-                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium w-8">#</th>
-                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium">Title</th>
-                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-14">Quality</th>
-                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-14">Confidence</th>
-                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-20">Score</th>
-                  </tr></thead>
-                  <tbody>
-                    {[...hyps].sort((a, b) => (b.mu - 3 * b.sigma) - (a.mu - 3 * a.sigma)).map((h, i) => {
-                      const score = (h.mu - 3 * h.sigma).toFixed(1)
-                      const isWin = i === 0 && isComplete
-                      return (
-                        <tr key={h.id} className={`border-t border-zinc-800/30 ${isWin ? 'bg-emerald-500/[0.03]' : 'hover:bg-zinc-900/50'} transition-colors`}>
-                          <td className="py-2 pr-2 text-[11px] font-mono text-zinc-500">{i + 1}</td>
-                          <td className={`py-2 pr-3 text-[13px] truncate max-w-[300px] ${isWin ? 'text-emerald-400' : 'text-zinc-300'}`}>{h.title}</td>
-                          <td className="py-2 text-right text-[12px] font-mono text-blue-400/70">{h.mu.toFixed(1)}</td>
-                          <td className="py-2 text-right text-[12px] font-mono text-zinc-500">{h.sigma.toFixed(1)}</td>
-                          <td className={`py-2 text-right text-[12px] font-mono ${parseFloat(score) > 0 ? 'text-emerald-400/70' : 'text-zinc-300'}`}>{score}</td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+                <div className="space-y-2">
+                  {[...hyps].sort((a, b) => (b.mu - 3 * b.sigma) - (a.mu - 3 * a.sigma)).map((h, i) => {
+                    const score = parseFloat((h.mu - 3 * h.sigma).toFixed(1))
+                    const isWin = i === 0 && isComplete
+                    const isExpanded = expandedIdea === h.id
+                    const qualityPct = Math.min(100, Math.max(0, h.mu * 2))
+                    const confidencePct = Math.min(100, Math.max(0, (1 - h.sigma / 12) * 100))
+                    let statusLabel = 'Pending'
+                    let statusColor = 'bg-zinc-700 text-zinc-300'
+                    if (isComplete) {
+                      statusLabel = 'Ranked'
+                      statusColor = 'bg-emerald-500/15 text-emerald-400'
+                    } else if (comparisons.some(c => c.a === h.title || c.b === h.title)) {
+                      statusLabel = 'Reviewing'
+                      statusColor = 'bg-blue-500/15 text-blue-400'
+                    }
+                    return (
+                      <div
+                        key={h.id}
+                        onClick={() => setExpandedIdea(isExpanded ? null : h.id)}
+                        className={`rounded-lg border transition-all cursor-pointer ${
+                          isWin ? 'border-emerald-500/30 bg-emerald-500/[0.04]' :
+                          isExpanded ? 'border-zinc-700 bg-zinc-900/60' :
+                          'border-zinc-800/40 bg-zinc-900/30 hover:border-zinc-700/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 px-4 py-3">
+                          <span className="text-[11px] font-mono text-zinc-300 w-5 shrink-0">{i + 1}</span>
+                          <div className="flex-1 min-w-0">
+                            <span className={`text-[13px] font-medium ${isWin ? 'text-emerald-400' : 'text-white'}`}>{h.title}</span>
+                          </div>
+                          <span className={`text-[9px] px-2 py-0.5 rounded-full font-medium ${statusColor}`}>{statusLabel}</span>
+                          <span className={`text-[12px] font-mono font-semibold ${score > 0 ? 'text-emerald-400' : 'text-zinc-300'}`}>{score > 0 ? '+' : ''}{score}</span>
+                          {isExpanded ? <ChevronUp size={12} className="text-zinc-400 shrink-0" /> : <ChevronDown size={12} className="text-zinc-400 shrink-0" />}
+                        </div>
+                        {isExpanded && (
+                          <div className="px-4 pb-3 pt-1 border-t border-zinc-800/30 space-y-2.5">
+                            <div>
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-[10px] text-zinc-300 uppercase tracking-wider">Quality</span>
+                                <span className="text-[10px] font-mono text-blue-400">{h.mu.toFixed(1)}</span>
+                              </div>
+                              <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                                <div className="h-full bg-blue-500 rounded-full transition-all duration-500" style={{ width: `${qualityPct}%` }} />
+                              </div>
+                            </div>
+                            <div>
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-[10px] text-zinc-300 uppercase tracking-wider">Confidence</span>
+                                <span className="text-[10px] font-mono text-zinc-200">{h.sigma.toFixed(1)} sigma</span>
+                              </div>
+                              <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                                <div className="h-full bg-violet-500 rounded-full transition-all duration-500" style={{ width: `${confidencePct}%` }} />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
               )}
             </div>
           </section>
 
-          {/* Logs */}
+          {/* Curated Activity Feed */}
           <section className="flex-1 flex flex-col overflow-hidden">
             <div className="px-5 py-3 flex items-center gap-2 shrink-0 border-b border-zinc-800/30">
               <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Activity</span>
-              <span className="text-[11px] text-zinc-500 font-mono">{logs.length}</span>
+              <span className="text-[11px] text-zinc-200 font-mono">{logs.filter(l => classifyLog(l.msg)).length}</span>
+              {(() => {
+                const suppressed = logs.filter(l => !classifyLog(l.msg)).length
+                if (suppressed > 0) return <span className="text-[10px] text-zinc-400 font-mono ml-1">({suppressed} internal)</span>
+                return null
+              })()}
               {errs > 0 && <span className="text-[10px] text-red-400/60 font-mono ml-1">{errs} errors</span>}
             </div>
-            <div className="flex-1 overflow-auto px-5 py-2 font-mono text-[11px]">
-              {logs.map(l => (
-                <div key={l.id} className="slide-log flex items-start gap-2 py-[2px] leading-relaxed">
-                  <span className="text-zinc-500 shrink-0 w-[52px]">{l.ts.toTimeString().slice(0, 8)}</span>
-                  <span className={`w-1.5 h-1.5 rounded-full mt-[5px] shrink-0 ${
-                    l.lv === 'error' ? 'bg-red-400' : l.lv === 'warning' ? 'bg-amber-400' :
-                    l.lv === 'success' ? 'bg-emerald-400' : l.lv === 'phase' ? 'bg-blue-400' :
-                    l.lv === 'system' ? 'bg-violet-400' : 'bg-zinc-700'
-                  }`} />
-                  <span className={`break-all ${
-                    l.lv === 'error' ? 'text-red-400/80' : l.lv === 'warning' ? 'text-amber-400/70' :
-                    l.lv === 'success' ? 'text-emerald-400/70' : l.lv === 'phase' ? 'text-blue-400/60' :
-                    l.lv === 'system' ? 'text-violet-400/60' : 'text-zinc-500'
-                  }`}>{l.msg}</span>
-                </div>
-              ))}
+            <div className="flex-1 overflow-auto px-5 py-3 space-y-2">
+              {logs.map(l => {
+                const classified = classifyLog(l.msg)
+                if (!classified) return null
+                const FEED_COLORS = {
+                  phase: { bg: 'bg-blue-500/10', border: 'border-blue-500/20', text: 'text-blue-300', dot: 'bg-blue-400' },
+                  papers: { bg: 'bg-blue-500/8', border: 'border-blue-500/15', text: 'text-blue-200', dot: 'bg-blue-400' },
+                  ideas: { bg: 'bg-amber-500/10', border: 'border-amber-500/20', text: 'text-amber-200', dot: 'bg-amber-400' },
+                  comparison: { bg: 'bg-violet-500/10', border: 'border-violet-500/20', text: 'text-violet-200', dot: 'bg-violet-400' },
+                  experiment: { bg: 'bg-emerald-500/10', border: 'border-emerald-500/20', text: 'text-emerald-200', dot: 'bg-emerald-400' },
+                  paper: { bg: 'bg-cyan-500/10', border: 'border-cyan-500/20', text: 'text-cyan-200', dot: 'bg-cyan-400' },
+                  error: { bg: 'bg-red-500/10', border: 'border-red-500/20', text: 'text-red-300', dot: 'bg-red-400' },
+                  success: { bg: 'bg-emerald-500/10', border: 'border-emerald-500/20', text: 'text-emerald-300', dot: 'bg-emerald-400' },
+                  gap: { bg: 'bg-purple-500/10', border: 'border-purple-500/20', text: 'text-purple-200', dot: 'bg-purple-400' },
+                  rank: { bg: 'bg-amber-500/8', border: 'border-amber-500/15', text: 'text-amber-200', dot: 'bg-amber-400' },
+                  system: { bg: 'bg-violet-500/8', border: 'border-violet-500/15', text: 'text-violet-200', dot: 'bg-violet-400' },
+                  info: { bg: 'bg-zinc-800/40', border: 'border-zinc-700/30', text: 'text-zinc-200', dot: 'bg-zinc-500' },
+                }
+                const colors = FEED_COLORS[classified.type] || FEED_COLORS.info
+                if (classified.type === 'phase') {
+                  return (
+                    <div key={l.id} className={`slide-log rounded-lg ${colors.bg} border ${colors.border} px-4 py-3`}>
+                      <div className="flex items-center gap-2.5">
+                        <div className={`w-2 h-2 rounded-full ${colors.dot} pulse`} />
+                        <span className={`text-[13px] font-semibold ${colors.text} uppercase tracking-wide`}>{classified.label}...</span>
+                      </div>
+                      {PHASE_DESCRIPTIONS[phase] && (
+                        <p className="text-[11px] text-zinc-300 mt-1.5 ml-[18px]">{PHASE_DESCRIPTIONS[phase]}</p>
+                      )}
+                    </div>
+                  )
+                }
+                return (
+                  <div key={l.id} className={`slide-log flex items-start gap-2.5 rounded-md ${colors.bg} border ${colors.border} px-3 py-2`}>
+                    <div className={`w-1.5 h-1.5 rounded-full mt-[5px] shrink-0 ${colors.dot}`} />
+                    <div className="flex-1 min-w-0">
+                      <span className={`text-[12px] ${colors.text} break-words`}>{classified.label}</span>
+                      <span className="text-[10px] text-zinc-400 ml-2">{l.ts.toTimeString().slice(0, 8)}</span>
+                    </div>
+                  </div>
+                )
+              })}
               <div ref={logEnd} />
             </div>
           </section>
@@ -744,9 +909,9 @@ export default function App() {
 
         {/* ─── RIGHT: Telemetry + Intervene ─── */}
         <aside className="w-60 border-l border-zinc-800/50 py-4 px-4 overflow-y-auto shrink-0 flex flex-col">
-          <p className="text-[10px] font-medium text-zinc-400 uppercase tracking-widest mb-3">Telemetry</p>
+          <p className="text-[10px] font-medium text-zinc-200 uppercase tracking-widest mb-3">Telemetry</p>
           <div className="grid grid-cols-2 gap-2 mb-6">
-            <Stat label="Papers" value={logs.filter(l => l.msg?.includes('paper')).length} color="text-blue-400" />
+            <Stat label="Papers" value={foundPapers.length} color="text-blue-400" />
             <Stat label="Research Ideas" value={hyps.length} color="text-amber-400" />
             <Stat label="Comparisons" value={comparisons.length} color="text-violet-400" />
             <Stat label="Experiments" value={logs.filter(l => l.msg?.includes('Phase') && l.msg?.includes('PASSED')).length} color="text-emerald-400" />
@@ -754,7 +919,7 @@ export default function App() {
 
           {!isComplete && (
             <>
-              <p className="text-[10px] font-medium text-zinc-400 uppercase tracking-widest mb-3">Intervene</p>
+              <p className="text-[10px] font-medium text-zinc-200 uppercase tracking-widest mb-3">Intervene</p>
               <div className="space-y-2 flex-1">
                 <IntBtn icon={MessageSquare} label="Send Feedback" active={intervene === 'fb'} onClick={() => setIntervene(intervene === 'fb' ? null : 'fb')} />
                 {intervene === 'fb' && <MiniForm placeholder="Feedback..." color="blue" onSubmit={(v) => {
@@ -802,7 +967,7 @@ function Stat({ label, value, color }) {
   return (
     <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-lg p-3">
       <div className={`text-lg font-semibold font-mono ${color}`}>{value}</div>
-      <div className="text-[9px] text-zinc-600 uppercase tracking-wider mt-0.5">{label}</div>
+      <div className="text-[9px] text-zinc-400 uppercase tracking-wider mt-0.5">{label}</div>
     </div>
   )
 }
@@ -811,7 +976,7 @@ function IntBtn({ icon: Icon, label, active, onClick }) {
   return (
     <button onClick={onClick}
       className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[12px] text-left transition-all ${
-        active ? 'bg-zinc-800 text-zinc-300' : 'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-400'
+        active ? 'bg-zinc-800 text-zinc-300' : 'text-zinc-300 hover:bg-zinc-900 hover:text-zinc-200'
       }`}>
       <Icon size={14} className="shrink-0" />
       {label}
@@ -825,12 +990,12 @@ function MiniForm({ placeholder, color = 'blue', initial = '', onSubmit, onCance
   return (
     <div className="fade space-y-2">
       <textarea value={v} onChange={e => setV(e.target.value)} placeholder={placeholder} rows={3} autoFocus
-        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-500 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
+        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-300 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
       <div className="flex gap-2">
         <button onClick={() => onSubmit(v)} disabled={!v.trim()} className={`px-3 py-1.5 rounded-md text-white text-[11px] font-medium transition ${colors[color]} disabled:opacity-30`}>
           <Send size={10} className="inline mr-1" />Send
         </button>
-        <button onClick={onCancel} className="px-2 py-1.5 text-zinc-600 hover:text-zinc-400 transition"><X size={14} /></button>
+        <button onClick={onCancel} className="px-2 py-1.5 text-zinc-400 hover:text-zinc-200 transition"><X size={14} /></button>
       </div>
     </div>
   )
@@ -843,14 +1008,14 @@ function MiniHypForm({ onSubmit, onCancel }) {
   return (
     <div className="fade space-y-2">
       <input value={t} onChange={e => setT(e.target.value)} placeholder="Title" autoFocus
-        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-500 px-3 py-2 focus:outline-none focus:border-zinc-700" />
+        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-300 px-3 py-2 focus:outline-none focus:border-zinc-700" />
       <textarea value={d} onChange={e => setD(e.target.value)} placeholder="Description" rows={2}
-        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-500 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
+        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-300 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
       <div className="flex gap-2">
         <button onClick={() => onSubmit(t, d)} disabled={!t.trim()} className="px-3 py-1.5 rounded-md bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-medium transition disabled:opacity-30">
           <Send size={10} className="inline mr-1" />Inject
         </button>
-        <button onClick={onCancel} className="px-2 py-1.5 text-zinc-600 hover:text-zinc-400 transition"><X size={14} /></button>
+        <button onClick={onCancel} className="px-2 py-1.5 text-zinc-400 hover:text-zinc-200 transition"><X size={14} /></button>
       </div>
     </div>
   )
