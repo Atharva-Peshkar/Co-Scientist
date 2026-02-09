@@ -45,22 +45,37 @@ app.add_middleware(
 # API key authentication + Google OAuth + JWT sessions
 # ---------------------------------------------------------------------------
 API_SECRET_KEY = _os.getenv("API_SECRET_KEY")
-GOOGLE_CLIENT_ID = _os.getenv("GOOGLE_CLIENT_ID", "")
+FIREBASE_PROJECT_ID = _os.getenv("FIREBASE_PROJECT_ID", "axion-orbital")
 JWT_SECRET = _os.getenv("API_SECRET_KEY", "dev-secret-key-change-in-production")
 JWT_ALGORITHM = "HS256"
 
 
+def _verify_firebase_token(token: str) -> dict:
+    """Verify a Firebase ID token and return the decoded claims."""
+    try:
+        claims = google_id_token.verify_firebase_token(
+            token, google_requests.Request(), audience=FIREBASE_PROJECT_ID
+        )
+        return claims
+    except Exception:
+        return None
+
+
 async def verify_api_key(request: Request):
-    if not API_SECRET_KEY and not GOOGLE_CLIENT_ID:
+    if not API_SECRET_KEY and not FIREBASE_PROJECT_ID:
         return  # Auth disabled for local development
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing authorization")
     token = auth[7:]
-    # Try API key first
+    # Try API key first (for CI/scripts)
     if API_SECRET_KEY and token == API_SECRET_KEY:
         return
-    # Try JWT session token
+    # Try Firebase ID token
+    claims = _verify_firebase_token(token)
+    if claims:
+        return
+    # Try legacy JWT
     try:
         pyjwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         return
