@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, BackgroundTasks, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -38,11 +38,67 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 
+# ---------------------------------------------------------------------------
+# API key authentication
+# ---------------------------------------------------------------------------
+API_SECRET_KEY = _os.getenv("API_SECRET_KEY")
+
+
+async def verify_api_key(request: Request):
+    if not API_SECRET_KEY:
+        return  # Auth disabled for local development
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer ") or auth[7:] != API_SECRET_KEY:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+# ---------------------------------------------------------------------------
+# In-memory rate limiter
+# ---------------------------------------------------------------------------
+from collections import defaultdict
+import time as _time
+
+_rate_limits = defaultdict(list)  # ip -> [timestamps]
+RATE_LIMIT_MAX = 5  # max runs per hour
+RATE_LIMIT_WINDOW = 3600  # 1 hour
+
+
+def check_rate_limit(request: Request):
+    if not API_SECRET_KEY:
+        return  # Skip rate limiting in local dev
+    ip = request.client.host if request.client else "unknown"
+    now = _time.time()
+    _rate_limits[ip] = [t for t in _rate_limits[ip] if now - t < RATE_LIMIT_WINDOW]
+    if len(_rate_limits[ip]) >= RATE_LIMIT_MAX:
+        raise HTTPException(status_code=429, detail="Rate limited: max 5 runs per hour")
+    _rate_limits[ip].append(now)
+
+
 # Store active WebSocket connections per run
 active_connections: Dict[str, List[WebSocket]] = {}
 
-# Store run states
-runs: Dict[str, dict] = {}
+# ---------------------------------------------------------------------------
+# Persistent run store (JSON-file-backed)
+# ---------------------------------------------------------------------------
+OUTPUTS_ROOT = Path(__file__).resolve().parents[3] / "outputs"
+_RUNS_DB = OUTPUTS_ROOT / ".runs_db.json"
+
+
+def _load_runs_db():
+    if _RUNS_DB.exists():
+        try:
+            return json.loads(_RUNS_DB.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def _save_runs_db(data):
+    _RUNS_DB.parent.mkdir(parents=True, exist_ok=True)
+    _RUNS_DB.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+
+
+runs = _load_runs_db()
 
 # Expert-in-the-loop: pending items from the API
 _pending_feedback: Dict[str, List[str]] = {}
@@ -165,9 +221,11 @@ async def running_instances():
         instances = []
         for inst in data.get("instances", []):
             if isinstance(inst, dict) and inst.get("status") == "active":
+                raw_ip = inst.get("ip", "")
+                masked_ip = raw_ip[:raw_ip.rfind(".")] + ".***" if raw_ip and "." in raw_ip else raw_ip
                 instances.append({
                     "id": inst.get("id", ""),
-                    "ip": inst.get("ip", ""),
+                    "ip": masked_ip,
                     "instance_type": inst.get("instance_type", {}).get("name", "") if isinstance(inst.get("instance_type"), dict) else str(inst.get("instance_type", "")),
                     "region": inst.get("region", {}).get("name", "") if isinstance(inst.get("region"), dict) else str(inst.get("region", "")),
                     "status": inst.get("status", ""),
@@ -206,7 +264,7 @@ async def gpu_availability():
         return {"gpus": [{"id": k, "name": v["name"], "vram": v["vram"], "price": v["price"], "available": False} for k, v in ALL_GPU_TYPES.items()]}
 
 
-@app.post("/api/run")
+@app.post("/api/run", dependencies=[Depends(verify_api_key), Depends(check_rate_limit)])
 async def start_research(request: ResearchRequest, background_tasks: BackgroundTasks):
     """
     Start a new research run.
@@ -225,6 +283,7 @@ async def start_research(request: ResearchRequest, background_tasks: BackgroundT
         "started_at": datetime.now().isoformat(),
         "logs": []
     }
+    _save_runs_db(runs)
 
     # Start the research pipeline in background
     background_tasks.add_task(run_research_pipeline, run_id, request.get_prompt(), request.options or {})
@@ -293,7 +352,6 @@ async def get_run_logs(run_id: str):
 
 
 # ---- PDF endpoint: serve the generated paper PDF ----
-OUTPUTS_ROOT = Path(__file__).resolve().parents[3] / "outputs"
 
 @app.get("/api/paper/{run_id}")
 async def get_paper(run_id: str):
@@ -315,7 +373,7 @@ async def get_paper(run_id: str):
 # Expert-in-the-loop endpoints
 # ---------------------------------------------------------------------------
 
-@app.post("/api/run/{run_id}/feedback")
+@app.post("/api/run/{run_id}/feedback", dependencies=[Depends(verify_api_key)])
 async def inject_feedback(run_id: str, body: dict):
     """Inject expert feedback mid-run. Stored and picked up by the supervisor
     at the start of its next iteration so all agents can incorporate it."""
@@ -329,7 +387,7 @@ async def inject_feedback(run_id: str, body: dict):
     return {"status": "ok", "message": "Feedback queued for next supervisor iteration"}
 
 
-@app.post("/api/run/{run_id}/hypothesis")
+@app.post("/api/run/{run_id}/hypothesis", dependencies=[Depends(verify_api_key)])
 async def inject_hypothesis(run_id: str, body: dict):
     """Inject a scientist's own hypothesis into the tournament.
 
@@ -353,7 +411,7 @@ async def inject_hypothesis(run_id: str, body: dict):
     return {"status": "ok", "message": "Hypothesis queued for next supervisor iteration"}
 
 
-@app.post("/api/run/{run_id}/refine-goal")
+@app.post("/api/run/{run_id}/refine-goal", dependencies=[Depends(verify_api_key)])
 async def refine_goal(run_id: str, body: dict):
     """Refine the research goal mid-run.
 
@@ -371,19 +429,20 @@ async def refine_goal(run_id: str, body: dict):
     return {"status": "ok", "message": "Goal refinement queued for next supervisor iteration"}
 
 
-@app.delete("/api/run/{run_id}")
+@app.delete("/api/run/{run_id}", dependencies=[Depends(verify_api_key)])
 async def cancel_run(run_id: str):
     """Cancel a running research pipeline."""
     if run_id not in runs:
         raise HTTPException(status_code=404, detail="Run not found")
     
     runs[run_id]["status"] = "cancelled"
+    _save_runs_db(runs)
     await manager.broadcast(run_id, {
         "type": "status",
         "status": "cancelled",
         "message": "Run cancelled by user"
     })
-    
+
     return {"status": "cancelled", "run_id": run_id}
 
 
@@ -447,8 +506,24 @@ class _QueueLogHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         try:
             self.q.put_nowait(record)
-        except Exception:
-            pass
+        except queue.Full:
+            pass  # Drop log rather than OOM
+
+
+# Sanitize internal terminology before sending to frontend
+_INTERNAL_TERMS = {
+    'trueskill': 'scoring', 'TrueSkill': 'scoring',
+    'tournament': 'evaluation', 'Elo': 'ranking',
+    'meta_review': 'review', 'meta-review': 'review',
+    'hypothesis': 'research idea', 'Hypothesis': 'Research idea',
+    'hypotheses': 'research ideas', 'Hypotheses': 'Research ideas',
+}
+
+
+def _sanitize_log(msg):
+    for old, new in _INTERNAL_TERMS.items():
+        msg = msg.replace(old, new)
+    return msg
 
 
 async def _drain_log_queue(
@@ -485,7 +560,7 @@ async def _drain_log_queue(
 
         await manager.broadcast(run_id, {
             "type": "log",
-            "message": msg,
+            "message": _sanitize_log(msg),
             "timestamp": timestamp,
             "phase": phase or runs.get(run_id, {}).get("phase"),
             "progress": progress or runs.get(run_id, {}).get("progress", 0),
@@ -515,7 +590,7 @@ async def run_research_pipeline(run_id: str, prompt: str, options: dict):
         })
 
     # Set up log-forwarding: pipeline thread → queue → async consumer → WebSocket
-    log_queue: queue.Queue = queue.Queue()
+    log_queue: queue.Queue = queue.Queue(maxsize=10000)
     handler = _QueueLogHandler(log_queue)
     handler.setLevel(logging.INFO)
     pipeline_logger = logging.getLogger("co_scientist")
@@ -528,6 +603,7 @@ async def run_research_pipeline(run_id: str, prompt: str, options: dict):
         from co_scientist.orchestration import CoScientistPipeline
 
         runs[run_id]["status"] = "running"
+        _save_runs_db(runs)
         await ws_log("🔬 Initializing Co-Scientist pipeline...", phase="initialization", progress=0.05)
 
         settings = get_settings()
@@ -548,6 +624,7 @@ async def run_research_pipeline(run_id: str, prompt: str, options: dict):
 
         runs[run_id]["status"] = "completed"
         runs[run_id]["progress"] = 1.0
+        _save_runs_db(runs)
         await ws_log("✅ Research pipeline completed successfully!", phase="complete", progress=1.0)
 
         # Persist logs to disk so history can replay them
@@ -569,6 +646,7 @@ async def run_research_pipeline(run_id: str, prompt: str, options: dict):
         await drain_task
         logger.error(f"Pipeline error: {e}")
         runs[run_id]["status"] = "error"
+        _save_runs_db(runs)
         await ws_log(f"❌ Error: {str(e)}", phase="error")
         await manager.broadcast(run_id, {
             "type": "error",

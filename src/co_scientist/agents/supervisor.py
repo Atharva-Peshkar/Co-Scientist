@@ -152,6 +152,9 @@ class SupervisorAgent:
             for task in tasks:
                 agent_name = task.get("agent", "")
                 if agent_name == "__stop__":
+                    if iteration < 2:
+                        logger.info("Supervisor: ignoring early stop signal (min 2 iterations required)")
+                        continue
                     stop_signalled = True
                     continue
                 if agent_name not in agents:
@@ -675,11 +678,16 @@ class SupervisorAgent:
             4. The LLM signalled stop (handled in ``_decide_next_tasks``).
         """
         max_iter = self.settings.max_iterations
+        min_iter = max(2, max_iter // 2)  # Require at least 2 iterations (or half of max)
 
         # Condition 1: iteration limit
         if iteration >= max_iter - 1:
             logger.info("Terminal: reached max iterations (%d)", max_iter)
             return True
+
+        # Guard: prevent premature stop before minimum iterations
+        if iteration < min_iter - 1:
+            return False
 
         n_hyps = stats.get("hypotheses_generated", 0)
 

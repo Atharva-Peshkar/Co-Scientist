@@ -171,6 +171,11 @@ class TokenTracker:
         with self._lock:
             return self._compute_cost()
 
+    @property
+    def budget_exceeded(self) -> bool:
+        """True if cumulative cost has reached or exceeded the budget."""
+        return self.budget_usd > 0 and self.total_cost_usd >= self.budget_usd
+
     def summary(self) -> Dict[str, Any]:
         """Return a serializable summary of usage and cost."""
         with self._lock:
