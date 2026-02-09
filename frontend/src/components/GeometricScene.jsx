@@ -1,4 +1,4 @@
-import React, { useRef, useMemo, useEffect, useState } from 'react'
+import { useRef, useMemo, useEffect } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 
@@ -326,7 +326,6 @@ export default function GeometricScene({ dimmed = false }) {
           material-transparent={true}
         />
 
-        {/* Ambient light for subtle shading */}
         <ambientLight intensity={0.15} />
       </Canvas>
     </div>
