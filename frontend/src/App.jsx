@@ -5,7 +5,7 @@ import {
   Image, FileText, Package, Printer, Lightbulb, Swords,
   MessageSquare, Target, RefreshCw, Send, X, Check,
   ChevronDown, ChevronUp, ExternalLink, Plus,
-  Cpu,
+  Cpu, Server, Wifi, WifiOff,
 } from 'lucide-react'
 
 const GeometricScene = lazy(() => import('./components/GeometricScene.jsx'))
@@ -45,6 +45,26 @@ const EXAMPLES = [
   'Develop a curriculum learning approach for sim-to-real transfer in robotic manipulation tasks',
 ]
 
+const GPU_TYPES = [
+  { id: 'gpu_1x_h100_sxm5', label: '1x H100 80GB SXM5', vram: '80 GB', price: '$2.49/hr' },
+  { id: 'gpu_1x_gh200', label: '1x GH200 96GB', vram: '96 GB', price: '$2.69/hr' },
+  { id: 'gpu_8x_h100_sxm5', label: '8x H100 80GB SXM5', vram: '640 GB', price: '$23.92/hr' },
+  { id: 'gpu_1x_a100_sxm4', label: '1x A100 80GB SXM4', vram: '80 GB', price: '$1.29/hr' },
+  { id: 'gpu_8x_a100_80gb_sxm4', label: '8x A100 80GB SXM4', vram: '640 GB', price: '$10.32/hr' },
+  { id: 'gpu_1x_a10', label: '1x A10 24GB', vram: '24 GB', price: '$0.75/hr' },
+  { id: 'gpu_1x_a6000', label: '1x A6000 48GB', vram: '48 GB', price: '$0.80/hr' },
+]
+
+const GPU_TIME_ESTIMATES = {
+  gpu_1x_h100_sxm5: '~1.5 hrs',
+  gpu_1x_gh200: '~1.5 hrs',
+  gpu_8x_h100_sxm5: '~1 hr',
+  gpu_1x_a100_sxm4: '~2 hrs',
+  gpu_8x_a100_80gb_sxm4: '~1.5 hrs',
+  gpu_1x_a10: '~3 hrs',
+  gpu_1x_a6000: '~2.5 hrs',
+}
+
 /* ═══ APP ═══ */
 
 export default function App() {
@@ -67,12 +87,17 @@ export default function App() {
   const [showCompute, setShowCompute] = useState(false)
   const [selectedGpu, setSelectedGpu] = useState('gpu_1x_h100_sxm5')
   const [gpuAvailability, setGpuAvailability] = useState(null)
+  const [selectedInstance, setSelectedInstance] = useState(null)
+  const [runningInstances, setRunningInstances] = useState([])
+  const [wsStatus, setWsStatus] = useState('disconnected')
 
   const ws = useRef(null)
   const timer = useRef(null)
   const t0 = useRef(null)
   const prev = useRef(null)
   const logEnd = useRef(null)
+  const reconnectTimer = useRef(null)
+  const reconnectRunId = useRef(null)
 
   const addLog = useCallback((lv, msg) => {
     setLogs(p => {
@@ -116,6 +141,8 @@ export default function App() {
         addLog('phase', `Phase: ${mapped}`)
       }
     } else if (data.type === 'complete') {
+      reconnectRunId.current = null
+      if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
       setView('complete')
       setPhase('complete')
       setProgress(1)
@@ -130,11 +157,30 @@ export default function App() {
 
   const connect = useCallback((id) => {
     if (ws.current) ws.current.close()
+    if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
+    reconnectRunId.current = id
+    setWsStatus('connecting')
     const s = new WebSocket(WS_URL + id)
-    s.onopen = () => addLog('system', 'Connected.')
+    s.onopen = () => {
+      setWsStatus('connected')
+      addLog('system', 'Connected.')
+    }
     s.onmessage = (e) => onMsg(JSON.parse(e.data))
-    s.onerror = () => addLog('error', 'Connection error.')
-    s.onclose = () => { ws.current = null }
+    s.onerror = () => {
+      setWsStatus('disconnected')
+      addLog('error', 'Connection error.')
+    }
+    s.onclose = () => {
+      ws.current = null
+      setWsStatus('disconnected')
+      if (reconnectRunId.current) {
+        setWsStatus('connecting')
+        addLog('system', 'Reconnecting in 3s...')
+        reconnectTimer.current = setTimeout(() => {
+          if (reconnectRunId.current) connect(reconnectRunId.current)
+        }, 3000)
+      }
+    }
     ws.current = s
   }, [addLog, onMsg])
 
@@ -148,7 +194,29 @@ export default function App() {
     timer.current = setInterval(() => setElapsed(Math.floor((Date.now() - t0.current) / 1000)), 1000)
     addLog('system', 'Launching pipeline...')
     try {
-      const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: goal.trim(), options: { novelty_weight: novelty / 100, gpu: selectedGpu, attached_papers: attachedPapers.map(f => f.name) } }) })
+      const body = {
+        goal: goal.trim(),
+        options: {
+          novelty_weight: novelty / 100,
+          attached_papers: attachedPapers.map(f => f.name),
+        },
+      }
+      if (selectedInstance) {
+        body.options.reuse_instance = selectedInstance.id
+      } else {
+        body.options.gpu = selectedGpu
+      }
+      const r = await fetch('/api/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!r.ok) {
+        if (r.status === 400) throw new Error('Bad input: check your research goal and options.')
+        if (r.status === 429) throw new Error('Rate limited: too many requests. Please wait before retrying.')
+        if (r.status >= 500) throw new Error('Server error: the backend is experiencing issues. Try again later.')
+        throw new Error(`Request failed (${r.status})`)
+      }
       const d = await r.json()
       if (!d.run_id) throw new Error(d.error || 'Failed')
       setRunId(d.run_id)
@@ -159,10 +227,13 @@ export default function App() {
   }
 
   function stop() {
+    reconnectRunId.current = null
+    if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
     if (runId) fetch(`/api/run/${runId}`, { method: 'DELETE' }).catch(() => {})
     if (ws.current) ws.current.close()
     clearInterval(timer.current)
     setView('idle')
+    setWsStatus('disconnected')
     addLog('warning', 'Stopped.')
   }
 
@@ -170,7 +241,24 @@ export default function App() {
     if (logEnd.current) logEnd.current.scrollIntoView({ behavior: 'smooth' })
   }, [logs])
 
-  useEffect(() => () => { if (ws.current) ws.current.close(); clearInterval(timer.current) }, [])
+  useEffect(() => {
+    if (view === 'running') {
+      const handler = (e) => {
+        const msg = 'A research pipeline is still running. Are you sure you want to leave?'
+        e.returnValue = msg
+        return msg
+      }
+      window.addEventListener('beforeunload', handler)
+      return () => window.removeEventListener('beforeunload', handler)
+    }
+  }, [view])
+
+  useEffect(() => () => {
+    reconnectRunId.current = null
+    if (reconnectTimer.current) clearTimeout(reconnectTimer.current)
+    if (ws.current) ws.current.close()
+    clearInterval(timer.current)
+  }, [])
 
   const fmtTime = (s) => {
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
@@ -229,34 +317,98 @@ export default function App() {
                 {/* GPU picker inside input */}
                 {showCompute && (
                   <div className="px-4 pb-3">
-                    <div className="border-t border-zinc-800/50 pt-3">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] text-zinc-400 uppercase tracking-wider">Select GPU</span>
-                        {gpuAvailability === null && <span className="text-[10px] text-zinc-600">Checking availability...</span>}
+                    <div className="border-t border-zinc-800/50 pt-3 max-h-[360px] overflow-y-auto">
+
+                      {/* Running Instances Section */}
+                      {runningInstances.length > 0 && (
+                        <div className="mb-3">
+                          <div className="flex items-center gap-1.5 mb-2">
+                            <Server size={11} className="text-emerald-500" />
+                            <span className="text-[10px] text-zinc-400 uppercase tracking-wider font-medium">Running Instances</span>
+                          </div>
+                          <div className="space-y-1.5">
+                            {runningInstances.map(inst => (
+                              <button
+                                key={inst.id}
+                                onClick={() => {
+                                  setSelectedInstance(selectedInstance?.id === inst.id ? null : inst)
+                                  if (selectedInstance?.id !== inst.id) setSelectedGpu(null)
+                                }}
+                                className={`w-full flex items-center gap-3 py-2.5 px-3 rounded-lg border text-left transition-all ${
+                                  selectedInstance?.id === inst.id
+                                    ? 'border-emerald-500/40 bg-emerald-500/10'
+                                    : 'border-zinc-700/50 hover:border-zinc-600'
+                                }`}
+                              >
+                                <Server size={13} className={selectedInstance?.id === inst.id ? 'text-emerald-400' : 'text-zinc-500'} />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className={`text-[12px] font-medium ${selectedInstance?.id === inst.id ? 'text-white' : 'text-zinc-300'}`}>
+                                      {inst.instance_type || inst.id.slice(0, 12)}
+                                    </span>
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400">{inst.status || 'running'}</span>
+                                  </div>
+                                  <div className="flex items-center gap-3 mt-0.5">
+                                    <span className="text-[10px] text-zinc-500 font-mono">{inst.ip || 'N/A'}</span>
+                                    {inst.uptime && <span className="text-[10px] text-zinc-600">up {inst.uptime}</span>}
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Available to Launch Section */}
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-1.5">
+                            <Cpu size={11} className="text-blue-400" />
+                            <span className="text-[10px] text-zinc-400 uppercase tracking-wider font-medium">Available to Launch</span>
+                          </div>
+                          {gpuAvailability === null && <span className="text-[10px] text-zinc-600">Checking...</span>}
+                        </div>
+                        <div className="space-y-1.5">
+                          {GPU_TYPES.map(gpu => {
+                            const avail = gpuAvailability ? gpuAvailability.find(g => g.id === gpu.id) : null
+                            const isAvailable = avail ? avail.available : true
+                            const isSelected = !selectedInstance && selectedGpu === gpu.id
+                            return (
+                              <button
+                                key={gpu.id}
+                                onClick={() => {
+                                  if (!isAvailable) return
+                                  setSelectedGpu(gpu.id)
+                                  setSelectedInstance(null)
+                                }}
+                                className={`w-full flex items-center gap-3 py-2.5 px-3 rounded-lg border text-left transition-all ${
+                                  isSelected
+                                    ? 'border-blue-500/40 bg-blue-500/10'
+                                    : isAvailable
+                                      ? 'border-zinc-700/50 hover:border-zinc-600'
+                                      : 'border-zinc-800/30 opacity-40 cursor-not-allowed'
+                                }`}
+                                disabled={!isAvailable}
+                              >
+                                <Cpu size={13} className={isSelected ? 'text-blue-400' : 'text-zinc-500'} />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className={`text-[12px] font-medium ${isSelected ? 'text-white' : 'text-zinc-300'}`}>{gpu.label}</span>
+                                    <span className="text-[10px] text-zinc-600">{gpu.vram}</span>
+                                    <span className={`text-[9px] px-1.5 py-0.5 rounded ml-auto ${
+                                      isAvailable ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
+                                    }`}>
+                                      {avail ? (isAvailable ? 'Available' : 'Unavailable') : ''}
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] text-zinc-500">{gpu.price}</span>
+                                </div>
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
-                      <div className="flex gap-2">
-                        {[
-                          { id: 'gpu_1x_h100_sxm5', label: '1x H100 80GB', desc: 'Best for most research' },
-                          { id: 'gpu_1x_gh200', label: '1x GH200', desc: 'Unified CPU+GPU memory' },
-                        ].map(gpu => {
-                          const avail = gpuAvailability ? gpuAvailability.find(g => g.id === gpu.id) : null
-                          const isAvailable = avail ? avail.available : true
-                          return (
-                            <button key={gpu.id} onClick={() => isAvailable && setSelectedGpu(gpu.id)} className={`flex-1 py-3 px-3 rounded-lg border text-left transition-all ${selectedGpu === gpu.id ? 'border-blue-500/40 bg-blue-500/10' : isAvailable ? 'border-zinc-700/50 hover:border-zinc-600' : 'border-zinc-800/30 opacity-40 cursor-not-allowed'}`}>
-                              <div className="flex items-center gap-2 mb-1">
-                                <Cpu size={14} className={selectedGpu === gpu.id ? 'text-blue-400' : 'text-zinc-500'} />
-                                <span className={`text-[12px] font-medium ${selectedGpu === gpu.id ? 'text-white' : 'text-zinc-300'}`}>{gpu.label}</span>
-                                {avail && (
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded ml-auto ${isAvailable ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'}`}>
-                                    {isAvailable ? 'Available' : 'Unavailable'}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[10px] text-zinc-500">{gpu.desc}</p>
-                            </button>
-                          )
-                        })}
-                      </div>
+
                     </div>
                   </div>
                 )}
@@ -276,14 +428,28 @@ export default function App() {
                       <span className="text-[10px] text-blue-400 font-mono w-6">{novelty}%</span>
                     </div>
                     <div className="w-px h-3 bg-zinc-700/50" />
-                    <button onClick={() => { setShowCompute(!showCompute); if (!gpuAvailability) { fetch('/api/gpu-availability').then(r => r.json()).then(d => setGpuAvailability(d.gpus)).catch(() => {}) } }} className={`flex items-center gap-1.5 text-[11px] transition ${showCompute ? 'text-blue-400' : 'text-zinc-400 hover:text-zinc-200'}`}>
+                    <button onClick={() => {
+                      setShowCompute(!showCompute)
+                      if (!gpuAvailability) {
+                        fetch('/api/gpu-availability').then(r => r.json()).then(d => setGpuAvailability(d.gpus)).catch(() => {})
+                      }
+                      fetch('/api/running-instances').then(r => r.json()).then(d => setRunningInstances(d.instances || [])).catch(() => {})
+                    }} className={`flex items-center gap-1.5 text-[11px] transition ${showCompute ? 'text-blue-400' : 'text-zinc-400 hover:text-zinc-200'}`}>
                       <Cpu size={13} />
-                      <span>{selectedGpu === 'gpu_1x_gh200' ? 'GH200' : 'H100'}</span>
+                      <span>{selectedInstance ? 'Reuse' : (GPU_TYPES.find(g => g.id === selectedGpu)?.label.split(' ')[1] || 'GPU')}</span>
                     </button>
                   </div>
-                  <button onClick={launch} disabled={!goal.trim()} className="flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors disabled:opacity-20 disabled:pointer-events-none">
-                    Launch <ArrowRight size={14} />
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {(selectedGpu || selectedInstance) && (
+                      <span className="text-[10px] text-zinc-500 flex items-center gap-1">
+                        <Clock size={10} className="text-zinc-600" />
+                        {selectedInstance ? '~1 hr (reuse)' : (GPU_TIME_ESTIMATES[selectedGpu] || '~2 hrs')}
+                      </span>
+                    )}
+                    <button onClick={launch} disabled={!goal.trim()} className="flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors disabled:opacity-20 disabled:pointer-events-none">
+                      Launch <ArrowRight size={14} />
+                    </button>
+                  </div>
                 </div>
               </div>
               {/* Novelty message */}
@@ -333,6 +499,13 @@ export default function App() {
           <div className={`w-2 h-2 rounded-full ${isComplete ? 'bg-emerald-500' : 'bg-blue-500 pulse'}`} />
           <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-[0.15em]">Co-Scientist</span>
         </div>
+        {!isComplete && (
+          <div className={`w-2 h-2 rounded-full shrink-0 ${
+            wsStatus === 'connected' ? 'bg-emerald-500' :
+            wsStatus === 'connecting' ? 'bg-yellow-500 pulse' :
+            'bg-red-500'
+          }`} title={`WebSocket: ${wsStatus}`} />
+        )}
         <div className="h-4 w-px bg-zinc-800" />
         <span className="text-[12px] text-zinc-400 capitalize">{phaseName}</span>
         <div className="w-40 h-1 bg-zinc-800 rounded-full overflow-hidden">
@@ -519,6 +692,17 @@ export default function App() {
           )}
         </aside>
       </div>
+
+      {/* Floating stop button */}
+      {!isComplete && (
+        <button
+          onClick={stop}
+          className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-5 py-3 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-sm font-medium shadow-lg shadow-red-900/30 backdrop-blur-sm transition-all hover:scale-105"
+        >
+          <Square size={14} />
+          Stop Pipeline
+        </button>
+      )}
     </div>
   )
 }

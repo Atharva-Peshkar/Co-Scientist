@@ -50,15 +50,27 @@ class CoScientistPipeline:
             self.settings.novelty_alpha_floor = min(self.settings.novelty_alpha_floor, 1.0 - nw)
             logger.info("Novelty weight set to %.2f (quality_alpha=%.2f, floor=%.2f)", nw, self.settings.novelty_quality_alpha, self.settings.novelty_alpha_floor)
 
-        # -- Configure GPU (beta: 1xH100 or GH200 only, using our Lambda infra) --
-        if isinstance(constraints, dict) and 'gpu' in constraints:
-            ALLOWED_GPUS = {'gpu_1x_h100_sxm5', 'gpu_1x_gh200'}
-            gpu = constraints.get('gpu', 'gpu_1x_h100_sxm5')
-            if gpu not in ALLOWED_GPUS:
-                logger.warning("Invalid GPU type '%s', defaulting to gpu_1x_h100_sxm5", gpu)
-                gpu = 'gpu_1x_h100_sxm5'
-            self.settings.lambda_instance_type = gpu
-            logger.info("GPU: %s", gpu)
+        # -- Configure compute --
+        if isinstance(constraints, dict):
+            # Reuse existing instance if provided
+            instance_id = constraints.get('instance_id')
+            if instance_id:
+                self.settings.lambda_reuse_instance_id = instance_id
+                logger.info("Reusing existing Lambda instance: %s", instance_id)
+
+            # GPU type selection
+            if 'gpu' in constraints:
+                ALLOWED_GPUS = {
+                    'gpu_1x_h100_sxm5', 'gpu_1x_gh200', 'gpu_8x_h100_sxm5',
+                    'gpu_1x_a100_sxm4', 'gpu_8x_a100_80gb_sxm4',
+                    'gpu_1x_a10', 'gpu_1x_a6000',
+                }
+                gpu = constraints.get('gpu', 'gpu_1x_h100_sxm5')
+                if gpu not in ALLOWED_GPUS:
+                    logger.warning("Invalid GPU type '%s', defaulting to gpu_1x_h100_sxm5", gpu)
+                    gpu = 'gpu_1x_h100_sxm5'
+                self.settings.lambda_instance_type = gpu
+                logger.info("GPU: %s", gpu)
 
         # -- Resume or fresh run --
         if resume_run_id:

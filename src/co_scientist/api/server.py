@@ -140,36 +140,70 @@ async def health_check():
     }
 
 
-# ---- GPU availability endpoint ----
-BETA_GPU_TYPES = {
-    "gpu_1x_h100_sxm5": "1x H100 80GB SXM5",
-    "gpu_1x_gh200": "1x GH200",
+# ---- GPU & Instance endpoints ----
+ALL_GPU_TYPES = {
+    "gpu_1x_h100_sxm5": {"name": "1x H100 80GB SXM5", "vram": "80GB", "price": "$2.49/hr"},
+    "gpu_1x_gh200": {"name": "1x GH200 96GB", "vram": "96GB", "price": "$2.49/hr"},
+    "gpu_8x_h100_sxm5": {"name": "8x H100 80GB SXM5", "vram": "640GB", "price": "$23.92/hr"},
+    "gpu_1x_a100_sxm4": {"name": "1x A100 80GB SXM4", "vram": "80GB", "price": "$1.29/hr"},
+    "gpu_8x_a100_80gb_sxm4": {"name": "8x A100 80GB SXM4", "vram": "640GB", "price": "$10.32/hr"},
+    "gpu_1x_a10": {"name": "1x A10 24GB", "vram": "24GB", "price": "$0.60/hr"},
+    "gpu_1x_a6000": {"name": "1x A6000 48GB", "vram": "48GB", "price": "$0.80/hr"},
 }
 
-@app.get("/api/gpu-availability")
-async def gpu_availability():
-    """Check which beta GPUs are available on Lambda right now."""
+@app.get("/api/running-instances")
+async def running_instances():
+    """List currently running Lambda instances that can be reused."""
     try:
         from co_scientist.config import get_settings
         settings = get_settings()
         if not settings.lambda_api_key:
-            return {"gpus": [{"id": k, "name": v, "available": False, "reason": "API key not configured"} for k, v in BETA_GPU_TYPES.items()]}
+            return {"instances": []}
+        from co_scientist.infra.lambda_api import LambdaAPIClient
+        client = LambdaAPIClient(api_key=settings.lambda_api_key, base_url="https://cloud.lambdalabs.com/api/v1")
+        data = client.list_instances()
+        instances = []
+        for inst in data.get("instances", []):
+            if isinstance(inst, dict) and inst.get("status") == "active":
+                instances.append({
+                    "id": inst.get("id", ""),
+                    "ip": inst.get("ip", ""),
+                    "instance_type": inst.get("instance_type", {}).get("name", "") if isinstance(inst.get("instance_type"), dict) else str(inst.get("instance_type", "")),
+                    "region": inst.get("region", {}).get("name", "") if isinstance(inst.get("region"), dict) else str(inst.get("region", "")),
+                    "status": inst.get("status", ""),
+                })
+        return {"instances": instances}
+    except Exception as exc:
+        logger.warning("Failed to list instances: %s", exc)
+        return {"instances": []}
+
+
+@app.get("/api/gpu-availability")
+async def gpu_availability():
+    """Check which GPUs are available on Lambda right now."""
+    try:
+        from co_scientist.config import get_settings
+        settings = get_settings()
+        if not settings.lambda_api_key:
+            return {"gpus": [{"id": k, "name": v["name"], "vram": v["vram"], "price": v["price"], "available": False, "reason": "API key not configured"} for k, v in ALL_GPU_TYPES.items()]}
 
         from co_scientist.infra.lambda_api import LambdaAPIClient
         client = LambdaAPIClient(api_key=settings.lambda_api_key, base_url="https://cloud.lambdalabs.com/api/v1")
-        availability = client.check_gpu_availability(list(BETA_GPU_TYPES.keys()))
+        availability = client.check_gpu_availability(list(ALL_GPU_TYPES.keys()))
 
         gpus = []
-        for gpu_id, gpu_name in BETA_GPU_TYPES.items():
+        for gpu_id, gpu_info in ALL_GPU_TYPES.items():
             gpus.append({
                 "id": gpu_id,
-                "name": gpu_name,
+                "name": gpu_info["name"],
+                "vram": gpu_info["vram"],
+                "price": gpu_info["price"],
                 "available": availability.get(gpu_id, False),
             })
         return {"gpus": gpus}
     except Exception as exc:
         logger.warning("GPU availability check failed: %s", exc)
-        return {"gpus": [{"id": k, "name": v, "available": False, "reason": str(exc)} for k, v in BETA_GPU_TYPES.items()]}
+        return {"gpus": [{"id": k, "name": v["name"], "vram": v["vram"], "price": v["price"], "available": False} for k, v in ALL_GPU_TYPES.items()]}
 
 
 @app.post("/api/run")
