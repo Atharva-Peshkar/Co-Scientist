@@ -5,7 +5,7 @@ import {
   Image, FileText, Package, Printer, Lightbulb, Swords,
   MessageSquare, Target, RefreshCw, Send, X, Check,
   ChevronDown, ChevronUp, ExternalLink, Plus,
-  Cpu, Server, Wifi, WifiOff,
+  Cpu, Server, Wifi, WifiOff, Lock,
 } from 'lucide-react'
 
 const GeometricScene = lazy(() => import('./components/GeometricScene.jsx'))
@@ -46,14 +46,31 @@ const EXAMPLES = [
 ]
 
 const GPU_TYPES = [
-  { id: 'gpu_1x_h100_sxm5', label: '1x H100 80GB SXM5', vram: '80 GB', price: '$2.49/hr' },
-  { id: 'gpu_1x_gh200', label: '1x GH200 96GB', vram: '96 GB', price: '$2.69/hr' },
-  { id: 'gpu_8x_h100_sxm5', label: '8x H100 80GB SXM5', vram: '640 GB', price: '$23.92/hr' },
-  { id: 'gpu_1x_a100_sxm4', label: '1x A100 80GB SXM4', vram: '80 GB', price: '$1.29/hr' },
-  { id: 'gpu_8x_a100_80gb_sxm4', label: '8x A100 80GB SXM4', vram: '640 GB', price: '$10.32/hr' },
-  { id: 'gpu_1x_a10', label: '1x A10 24GB', vram: '24 GB', price: '$0.75/hr' },
-  { id: 'gpu_1x_a6000', label: '1x A6000 48GB', vram: '48 GB', price: '$0.80/hr' },
+  { id: 'gpu_1x_h100_sxm5', label: 'H100 80GB', vram: '80 GB', price: '$2.49/hr', locked: false },
+  { id: 'gpu_1x_gh200', label: 'GH200 96GB', vram: '96 GB', price: '$2.69/hr', locked: false },
+  { id: 'gpu_1x_a100_sxm4', label: 'A100 80GB', vram: '80 GB', price: '$1.29/hr', locked: false },
+  { id: 'gpu_1x_a10', label: 'A10 24GB', vram: '24 GB', price: '$0.75/hr', locked: false },
+  { id: 'gpu_1x_a6000', label: 'A6000 48GB', vram: '48 GB', price: '$0.80/hr', locked: false },
+  { id: 'gpu_8x_h100_sxm5', label: '8x H100 80GB', vram: '640 GB', price: '$23.92/hr', locked: true },
+  { id: 'gpu_8x_a100_80gb_sxm4', label: '8x A100 80GB', vram: '640 GB', price: '$10.32/hr', locked: true },
 ]
+
+// Friendly names for Lambda instance type IDs shown in running instances
+const INSTANCE_NAME_MAP = {
+  'gpu_1x_h100_sxm5': 'H100 80GB',
+  'gpu_1x_gh200': 'GH200 96GB',
+  'gpu_8x_h100_sxm5': '8x H100 80GB',
+  'gpu_1x_a100_sxm4': 'A100 80GB',
+  'gpu_8x_a100_80gb_sxm4': '8x A100 80GB',
+  'gpu_1x_a10': 'A10 24GB',
+  'gpu_1x_a6000': 'A6000 48GB',
+  'gpu_8x_b200_sxm6': '8x B200 192GB',
+  'gpu_1x_b200_sxm6': 'B200 192GB',
+}
+function friendlyGpuName(raw) {
+  if (!raw) return 'Unknown'
+  return INSTANCE_NAME_MAP[raw] || raw.replace(/^gpu_/, '').replace(/_/g, ' ').toUpperCase()
+}
 
 const GPU_TIME_ESTIMATES = {
   gpu_1x_h100_sxm5: '~1.5 hrs',
@@ -344,7 +361,7 @@ export default function App() {
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
                                     <span className={`text-[12px] font-medium ${selectedInstance?.id === inst.id ? 'text-white' : 'text-zinc-300'}`}>
-                                      {inst.instance_type || inst.id.slice(0, 12)}
+                                      {friendlyGpuName(inst.instance_type)}
                                     </span>
                                     <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400">{inst.status || 'running'}</span>
                                   </div>
@@ -371,35 +388,43 @@ export default function App() {
                         <div className="space-y-1.5">
                           {GPU_TYPES.map(gpu => {
                             const avail = gpuAvailability ? gpuAvailability.find(g => g.id === gpu.id) : null
-                            const isAvailable = avail ? avail.available : true
+                            const isLocked = gpu.locked
+                            const isAvailable = isLocked ? false : (avail ? avail.available : true)
                             const isSelected = !selectedInstance && selectedGpu === gpu.id
+                            const canClick = isAvailable && !isLocked
                             return (
                               <button
                                 key={gpu.id}
                                 onClick={() => {
-                                  if (!isAvailable) return
+                                  if (!canClick) return
                                   setSelectedGpu(gpu.id)
                                   setSelectedInstance(null)
                                 }}
                                 className={`w-full flex items-center gap-3 py-2.5 px-3 rounded-lg border text-left transition-all ${
                                   isSelected
                                     ? 'border-blue-500/40 bg-blue-500/10'
-                                    : isAvailable
+                                    : canClick
                                       ? 'border-zinc-700/50 hover:border-zinc-600'
                                       : 'border-zinc-800/30 opacity-40 cursor-not-allowed'
                                 }`}
-                                disabled={!isAvailable}
+                                disabled={!canClick}
                               >
                                 <Cpu size={13} className={isSelected ? 'text-blue-400' : 'text-zinc-500'} />
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
-                                    <span className={`text-[12px] font-medium ${isSelected ? 'text-white' : 'text-zinc-300'}`}>{gpu.label}</span>
+                                    <span className={`text-[12px] font-medium ${isSelected ? 'text-white' : isLocked ? 'text-zinc-500' : 'text-zinc-300'}`}>{gpu.label}</span>
                                     <span className="text-[10px] text-zinc-600">{gpu.vram}</span>
-                                    <span className={`text-[9px] px-1.5 py-0.5 rounded ml-auto ${
-                                      isAvailable ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
-                                    }`}>
-                                      {avail ? (isAvailable ? 'Available' : 'Unavailable') : ''}
-                                    </span>
+                                    {isLocked ? (
+                                      <span className="flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-500 ml-auto">
+                                        In use <Lock size={8} />
+                                      </span>
+                                    ) : (
+                                      <span className={`text-[9px] px-1.5 py-0.5 rounded ml-auto ${
+                                        isAvailable ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
+                                      }`}>
+                                        {avail ? (isAvailable ? 'Available' : 'Unavailable') : ''}
+                                      </span>
+                                    )}
                                   </div>
                                   <span className="text-[10px] text-zinc-500">{gpu.price}</span>
                                 </div>
@@ -436,7 +461,7 @@ export default function App() {
                       fetch('/api/running-instances').then(r => r.json()).then(d => setRunningInstances(d.instances || [])).catch(() => {})
                     }} className={`flex items-center gap-1.5 text-[11px] transition ${showCompute ? 'text-blue-400' : 'text-zinc-400 hover:text-zinc-200'}`}>
                       <Cpu size={13} />
-                      <span>{selectedInstance ? 'Reuse' : (GPU_TYPES.find(g => g.id === selectedGpu)?.label.split(' ')[1] || 'GPU')}</span>
+                      <span>{selectedInstance ? 'Reuse' : (GPU_TYPES.find(g => g.id === selectedGpu)?.label || 'GPU')}</span>
                     </button>
                   </div>
                   <div className="flex items-center gap-3">
