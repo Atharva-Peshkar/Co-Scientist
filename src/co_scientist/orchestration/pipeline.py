@@ -43,6 +43,13 @@ class CoScientistPipeline:
         tracker = TokenTracker(budget_usd=budget_usd, budget_alert_callback=_budget_alert)
         set_token_tracker(tracker)
 
+        # -- Override novelty weight from frontend if provided --
+        if isinstance(constraints, dict) and 'novelty_weight' in constraints:
+            nw = float(constraints['novelty_weight'])
+            self.settings.novelty_quality_alpha = 1.0 - nw  # higher novelty_weight = lower quality_alpha
+            self.settings.novelty_alpha_floor = min(self.settings.novelty_alpha_floor, 1.0 - nw)
+            logger.info("Novelty weight set to %.2f (quality_alpha=%.2f, floor=%.2f)", nw, self.settings.novelty_quality_alpha, self.settings.novelty_alpha_floor)
+
         # -- Resume or fresh run --
         if resume_run_id:
             run_id = resume_run_id

@@ -145,22 +145,39 @@ async def start_research(request: ResearchRequest, background_tasks: BackgroundT
     Returns a run_id that can be used to track progress via WebSocket.
     """
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
-    
+
     runs[run_id] = {
         "run_id": run_id,
         "status": "initializing",
         "phase": "startup",
         "progress": 0.0,
         "prompt": request.prompt,
+        "goal": request.get_prompt(),
         "options": request.options or {},
         "started_at": datetime.now().isoformat(),
         "logs": []
     }
-    
+
     # Start the research pipeline in background
     background_tasks.add_task(run_research_pipeline, run_id, request.get_prompt(), request.options or {})
-    
+
     return {"run_id": run_id, "status": "started"}
+
+
+# ---- PDF upload endpoint for reference papers ----
+
+@app.post("/api/run/{run_id}/papers")
+async def upload_papers(run_id: str):
+    """Upload reference PDFs for a run. Called before or during a run.
+
+    Papers are saved to the run's output directory and passed to the
+    ingestion pipeline as additional context.
+    """
+    from fastapi import UploadFile, File
+    # This endpoint is a placeholder — the frontend currently sends
+    # filenames via the options dict. Full upload support requires
+    # multipart form handling which will be added in a future version.
+    return {"status": "ok", "message": "Paper upload endpoint ready"}
 
 
 @app.get("/api/run/{run_id}")

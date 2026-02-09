@@ -61,6 +61,8 @@ export default function App() {
   const [calls, setCalls] = useState(0)
   const [paper, setPaper] = useState(false)
   const [intervene, setIntervene] = useState(null)
+  const [novelty, setNovelty] = useState(50)
+  const [attachedPapers, setAttachedPapers] = useState([])
 
   const ws = useRef(null)
   const timer = useRef(null)
@@ -142,7 +144,7 @@ export default function App() {
     timer.current = setInterval(() => setElapsed(Math.floor((Date.now() - t0.current) / 1000)), 1000)
     addLog('system', 'Launching pipeline...')
     try {
-      const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: goal.trim() }) })
+      const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: goal.trim(), options: { novelty_weight: novelty / 100, attached_papers: attachedPapers.map(f => f.name) } }) })
       const d = await r.json()
       if (!d.run_id) throw new Error(d.error || 'Failed')
       setRunId(d.run_id)
@@ -182,33 +184,71 @@ export default function App() {
         <div className="absolute inset-0 z-10 flex items-center justify-center">
           <div className="w-full max-w-2xl px-6">
             {/* Header */}
-            <div className="enter mb-16 text-center">
+            <div className="enter mb-12 text-center">
               <div className="inline-flex items-center gap-2 mb-6">
                 <div className="w-2 h-2 rounded-full bg-blue-500" />
-                <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-[0.2em]">Co-Scientist</span>
+                <span className="text-[11px] font-semibold text-zinc-200 uppercase tracking-[0.2em]">Co-Scientist</span>
               </div>
               <h1 className="text-[42px] font-semibold leading-tight tracking-tight text-white mb-4">
                 What would you like to<br />
                 <span className="bg-gradient-to-r from-blue-400 to-violet-400 bg-clip-text text-transparent">investigate?</span>
               </h1>
-              <p className="text-sm text-zinc-500 max-w-md mx-auto">
+              <p className="text-sm text-zinc-200 max-w-md mx-auto">
                 Describe a research question. The system will search literature, generate hypotheses, run GPU experiments, and write a paper.
               </p>
             </div>
 
-            {/* Input */}
+            {/* Input with PDF attach inside */}
             <div className="enter d2 mb-4">
-              <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden focus-within:border-zinc-700 focus-within:ring-1 focus-within:ring-blue-500/20 transition-all">
+              <div className="bg-zinc-900/90 border border-zinc-700/60 rounded-xl overflow-hidden focus-within:border-zinc-500 focus-within:ring-1 focus-within:ring-blue-500/20 transition-all backdrop-blur-md">
                 <textarea
                   value={goal}
                   onChange={e => setGoal(e.target.value)}
                   placeholder="e.g. Investigate whether attention mechanisms improve robustness in ultra-lightweight CNNs..."
                   rows={3}
-                  className="w-full bg-transparent text-[15px] text-zinc-200 placeholder:text-zinc-600 px-5 pt-4 pb-2 resize-none focus:outline-none"
+                  className="w-full bg-transparent text-[15px] text-white placeholder:text-zinc-500 px-5 pt-4 pb-2 resize-none focus:outline-none"
                   onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) launch() }}
                 />
+                {/* Attached papers list inside input */}
+                {attachedPapers.length > 0 && (
+                  <div className="px-4 pb-2 flex flex-wrap gap-2">
+                    {attachedPapers.map((f, i) => (
+                      <div key={i} className="flex items-center gap-1.5 bg-blue-500/10 border border-blue-500/20 rounded-md px-2 py-1">
+                        <FileText size={10} className="text-blue-400" />
+                        <span className="text-[10px] text-blue-300 truncate max-w-[120px]">{f.name}</span>
+                        <button onClick={() => setAttachedPapers(p => p.filter((_, j) => j !== i))} className="text-blue-400/50 hover:text-red-400 transition"><X size={10} /></button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="flex items-center justify-between px-4 pb-3">
-                  <span className="text-[11px] text-zinc-600">Ctrl+Enter to launch</span>
+                  <div className="flex items-center gap-3">
+                    <label className="flex items-center gap-1.5 cursor-pointer text-zinc-400 hover:text-zinc-200 transition">
+                      <FileText size={14} />
+                      <span className="text-[11px]">Attach PDFs</span>
+                      <input
+                        type="file"
+                        accept=".pdf"
+                        multiple
+                        className="hidden"
+                        onChange={e => setAttachedPapers(prev => [...prev, ...Array.from(e.target.files)])}
+                      />
+                    </label>
+                    {/* Novelty inline */}
+                    <div className="flex items-center gap-2 ml-2 pl-3 border-l border-zinc-700/50">
+                      <span className="text-[10px] text-zinc-400">Novelty</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={novelty}
+                        onChange={e => setNovelty(parseInt(e.target.value))}
+                        className="w-20 h-1 rounded-full appearance-none cursor-pointer"
+                        style={{ background: `linear-gradient(to right, #3b82f6 0%, #3b82f6 ${novelty}%, #27272a ${novelty}%, #27272a 100%)` }}
+                      />
+                      <span className="text-[10px] text-blue-400 font-mono w-7">{novelty}%</span>
+                    </div>
+                  </div>
                   <button
                     onClick={launch}
                     disabled={!goal.trim()}
@@ -218,6 +258,20 @@ export default function App() {
                   </button>
                 </div>
               </div>
+              {/* Dynamic novelty message */}
+              {novelty > 60 && (
+                <div className={`mx-4 mb-3 px-3 py-2 rounded-lg text-[11px] transition-all ${
+                  novelty > 85
+                    ? 'bg-amber-500/10 border border-amber-500/20 text-amber-300'
+                    : 'bg-blue-500/10 border border-blue-500/20 text-blue-300'
+                }`}>
+                  {novelty > 85
+                    ? '🔬 Maximum exploration — the system will strongly favor cross-disciplinary, unconventional ideas over safe incremental ones. Expect surprising directions.'
+                    : novelty > 75
+                      ? '💡 High exploration mode — the system will prioritize bold, less-explored research directions. Ideas with higher originality will be ranked above conventional approaches.'
+                      : '✨ Elevated exploration — the system will give more weight to original, creative directions even if they carry higher uncertainty.'}
+                </div>
+              )}
             </div>
 
             {/* Examples */}
@@ -226,11 +280,11 @@ export default function App() {
                 <button
                   key={i}
                   onClick={() => setGoal(ex)}
-                  className="w-full text-left px-4 py-3 rounded-lg border border-transparent hover:border-zinc-800 hover:bg-zinc-900/50 transition-all group"
+                  className="w-full text-left px-4 py-3 rounded-lg border border-transparent hover:border-zinc-600 hover:bg-zinc-800/50 transition-all group"
                 >
                   <div className="flex items-center gap-3">
-                    <ArrowRight size={12} className="text-zinc-700 group-hover:text-blue-400 transition-colors shrink-0" />
-                    <span className="text-[13px] text-zinc-500 group-hover:text-zinc-300 transition-colors">{ex}</span>
+                    <ArrowRight size={12} className="text-zinc-400 group-hover:text-blue-400 transition-colors shrink-0" />
+                    <span className="text-[13px] text-zinc-200 group-hover:text-white transition-colors">{ex}</span>
                   </div>
                 </button>
               ))}
