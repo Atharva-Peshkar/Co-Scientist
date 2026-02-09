@@ -115,22 +115,29 @@ class LambdaAPIClient:
     def check_gpu_availability(self, gpu_types: List[str]) -> Dict[str, bool]:
         """Check which of the given GPU types are currently available.
 
-        Returns a dict mapping each type to True/False.
+        Lambda API /instance-types returns:
+        {
+          "data": {
+            "gpu_1x_h100_sxm5": {
+              "instance_type": {...},
+              "regions_with_capacity_available": [{"name": "us-east-1", ...}, ...]
+            },
+            ...
+          }
+        }
+
+        A GPU is available if regions_with_capacity_available is non-empty.
         """
         try:
             data = self.get_available_instance_types()
             available = {}
             for gpu in gpu_types:
-                regions = data.get(gpu, {})
-                if isinstance(regions, dict):
-                    has_capacity = any(
-                        region_info.get("instance_type_name") == gpu
-                        for region_info in regions.values()
-                        if isinstance(region_info, dict)
-                    ) if regions else bool(regions)
+                gpu_data = data.get(gpu, {})
+                if isinstance(gpu_data, dict):
+                    regions = gpu_data.get("regions_with_capacity_available", [])
+                    available[gpu] = isinstance(regions, list) and len(regions) > 0
                 else:
-                    has_capacity = bool(regions)
-                available[gpu] = has_capacity
+                    available[gpu] = bool(gpu_data)
             return available
         except Exception as exc:
             logger.warning("Failed to check GPU availability: %s", exc)

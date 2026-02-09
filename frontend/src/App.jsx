@@ -344,34 +344,47 @@ export default function App() {
                             <span className="text-[10px] text-zinc-400 uppercase tracking-wider font-medium">Running Instances</span>
                           </div>
                           <div className="space-y-1.5">
-                            {runningInstances.map(inst => (
-                              <button
-                                key={inst.id}
-                                onClick={() => {
-                                  setSelectedInstance(selectedInstance?.id === inst.id ? null : inst)
-                                  if (selectedInstance?.id !== inst.id) setSelectedGpu(null)
-                                }}
-                                className={`w-full flex items-center gap-3 py-2.5 px-3 rounded-lg border text-left transition-all ${
-                                  selectedInstance?.id === inst.id
-                                    ? 'border-emerald-500/40 bg-emerald-500/10'
-                                    : 'border-zinc-700/50 hover:border-zinc-600'
-                                }`}
-                              >
-                                <Server size={13} className={selectedInstance?.id === inst.id ? 'text-emerald-400' : 'text-zinc-500'} />
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className={`text-[12px] font-medium ${selectedInstance?.id === inst.id ? 'text-white' : 'text-zinc-300'}`}>
-                                      {friendlyGpuName(inst.instance_type)}
-                                    </span>
-                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400">{inst.status || 'running'}</span>
+                            {runningInstances.map(inst => {
+                              const isMultiGpu = (inst.instance_type || '').includes('8x') || (inst.instance_type || '').includes('_8x_')
+                              const isInUse = isMultiGpu
+                              const canSelect = !isInUse
+                              return (
+                                <button
+                                  key={inst.id}
+                                  onClick={() => {
+                                    if (!canSelect) return
+                                    setSelectedInstance(selectedInstance?.id === inst.id ? null : inst)
+                                    if (selectedInstance?.id !== inst.id) setSelectedGpu(null)
+                                  }}
+                                  disabled={!canSelect}
+                                  className={`w-full flex items-center gap-3 py-2.5 px-3 rounded-lg border text-left transition-all ${
+                                    selectedInstance?.id === inst.id
+                                      ? 'border-emerald-500/40 bg-emerald-500/10'
+                                      : canSelect
+                                        ? 'border-zinc-700/50 hover:border-zinc-600'
+                                        : 'border-zinc-800/30 opacity-50 cursor-not-allowed'
+                                  }`}
+                                >
+                                  <Server size={13} className={selectedInstance?.id === inst.id ? 'text-emerald-400' : 'text-zinc-500'} />
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className={`text-[12px] font-medium ${selectedInstance?.id === inst.id ? 'text-white' : isInUse ? 'text-zinc-500' : 'text-zinc-300'}`}>
+                                        {friendlyGpuName(inst.instance_type)}
+                                      </span>
+                                      {isInUse ? (
+                                        <span className="flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-500 ml-auto">In use <Lock size={8} /></span>
+                                      ) : (
+                                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400">Active</span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-3 mt-0.5">
+                                      <span className="text-[10px] text-zinc-500 font-mono">{inst.ip || 'N/A'}</span>
+                                      {inst.region && <span className="text-[10px] text-zinc-600">{inst.region}</span>}
+                                    </div>
                                   </div>
-                                  <div className="flex items-center gap-3 mt-0.5">
-                                    <span className="text-[10px] text-zinc-500 font-mono">{inst.ip || 'N/A'}</span>
-                                    {inst.uptime && <span className="text-[10px] text-zinc-600">up {inst.uptime}</span>}
-                                  </div>
-                                </div>
-                              </button>
-                            ))}
+                                </button>
+                              )
+                            })}
                           </div>
                         </div>
                       )}
