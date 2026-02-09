@@ -53,9 +53,10 @@ class CoScientistPipeline:
         # -- Configure compute --
         if isinstance(constraints, dict):
             # Reuse existing instance if provided
-            instance_id = constraints.get('instance_id')
+            instance_id = constraints.get('reuse_instance') or constraints.get('instance_id')
             if instance_id:
-                self.settings.lambda_reuse_instance_id = instance_id
+                # Store on settings for LabManagerAgent to pick up
+                self.settings.lambda_reuse_instance_id = instance_id  # type: ignore[attr-defined]
                 logger.info("Reusing existing Lambda instance: %s", instance_id)
 
             # GPU type selection

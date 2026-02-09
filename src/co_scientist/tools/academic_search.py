@@ -43,36 +43,48 @@ class AcademicSearchTool:
     # Semantic Scholar
     # ------------------------------------------------------------------
 
+    # Semantic Scholar API base URL (direct HTTP, no SDK — SDK broken on Python 3.14)
+    _S2_API = "https://api.semanticscholar.org/graph/v1"
+    _S2_FIELDS = "title,abstract,authors,url,year,citationCount,externalIds,paperId"
+
+    def _s2_headers(self) -> Dict[str, str]:
+        h = {"Accept": "application/json"}
+        if self._s2_api_key:
+            h["x-api-key"] = self._s2_api_key
+        return h
+
+    def _s2_parse_paper(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        authors = []
+        for a in (p.get("authors") or []):
+            name = a.get("name", "") if isinstance(a, dict) else str(a)
+            if name:
+                authors.append(name)
+        return {
+            "title": p.get("title") or "",
+            "authors": authors,
+            "abstract": p.get("abstract") or "",
+            "url": p.get("url") or f"https://www.semanticscholar.org/paper/{p.get('paperId', '')}",
+            "year": p.get("year"),
+            "citation_count": p.get("citationCount") or 0,
+            "paper_id": p.get("paperId") or "",
+            "source": "semantic_scholar",
+        }
+
     def search_semantic_scholar(
         self, query: str, max_results: int = 10
     ) -> List[Dict[str, Any]]:
-        """Keyword search via Semantic Scholar API."""
+        """Keyword search via Semantic Scholar REST API (no SDK)."""
         try:
-            from semanticscholar import SemanticScholar
-
             self._s2_limiter.acquire()
-            sch = SemanticScholar(api_key=self._s2_api_key) if self._s2_api_key else SemanticScholar()
-            results = sch.search_paper(
-                query,
-                limit=max_results,
-                fields=["title", "abstract", "authors", "url", "year", "citationCount", "externalIds"],
+            resp = requests.get(
+                f"{self._S2_API}/paper/search",
+                params={"query": query, "limit": max_results, "fields": self._S2_FIELDS},
+                headers=self._s2_headers(),
+                timeout=15,
             )
-            papers: List[Dict[str, Any]] = []
-            for paper in results[:max_results]:
-                authors = []
-                if paper.authors:
-                    authors = [a.get("name", str(a)) if isinstance(a, dict) else str(a) for a in paper.authors]
-                papers.append({
-                    "title": paper.title or "",
-                    "authors": authors,
-                    "abstract": paper.abstract or "",
-                    "url": paper.url or "",
-                    "year": getattr(paper, "year", None),
-                    "citation_count": getattr(paper, "citationCount", 0),
-                    "paper_id": paper.paperId if hasattr(paper, "paperId") else "",
-                    "source": "semantic_scholar",
-                })
-            return papers
+            resp.raise_for_status()
+            data = resp.json().get("data", [])
+            return [self._s2_parse_paper(p) for p in data[:max_results]]
         except Exception as exc:
             logger.warning("Semantic Scholar search failed: %s", exc)
             return []
@@ -80,33 +92,19 @@ class AcademicSearchTool:
     def get_recommended(
         self, paper_id: str, max_results: int = 50
     ) -> List[Dict[str, Any]]:
-        """Get recommended papers for a given Semantic Scholar paper ID."""
+        """Get recommended papers via Semantic Scholar Recommendations API."""
         try:
-            from semanticscholar import SemanticScholar
-
             self._s2_limiter.acquire()
-            sch = SemanticScholar(api_key=self._s2_api_key) if self._s2_api_key else SemanticScholar()
-            results = sch.get_recommended_papers(
-                paper_id,
-                limit=max_results,
-                fields=["title", "abstract", "authors", "url", "year", "citationCount"],
+            resp = requests.post(
+                "https://api.semanticscholar.org/recommendations/v1/papers/",
+                json={"positivePaperIds": [paper_id]},
+                params={"limit": max_results, "fields": self._S2_FIELDS},
+                headers=self._s2_headers(),
+                timeout=15,
             )
-            papers: List[Dict[str, Any]] = []
-            for paper in results[:max_results]:
-                authors = []
-                if paper.authors:
-                    authors = [a.get("name", str(a)) if isinstance(a, dict) else str(a) for a in paper.authors]
-                papers.append({
-                    "title": paper.title or "",
-                    "authors": authors,
-                    "abstract": paper.abstract or "",
-                    "url": paper.url or "",
-                    "year": getattr(paper, "year", None),
-                    "citation_count": getattr(paper, "citationCount", 0),
-                    "paper_id": paper.paperId if hasattr(paper, "paperId") else "",
-                    "source": "semantic_scholar",
-                })
-            return papers
+            resp.raise_for_status()
+            data = resp.json().get("recommendedPapers", [])
+            return [self._s2_parse_paper(p) for p in data[:max_results]]
         except Exception as exc:
             logger.warning("Semantic Scholar recommendations failed for %s: %s", paper_id, exc)
             return []
@@ -114,42 +112,25 @@ class AcademicSearchTool:
     def get_citations(
         self, paper_id: str, max_results: int = 20
     ) -> List[Dict[str, Any]]:
-        """Get influential citing papers for a given Semantic Scholar paper ID."""
+        """Get citing papers via Semantic Scholar REST API."""
         try:
-            from semanticscholar import SemanticScholar
-
             self._s2_limiter.acquire()
-            sch = SemanticScholar(api_key=self._s2_api_key) if self._s2_api_key else SemanticScholar()
-            paper = sch.get_paper(
-                paper_id,
-                fields=["citations", "citations.title", "citations.abstract",
-                         "citations.authors", "citations.url", "citations.year",
-                         "citations.citationCount"],
+            fields = "title,abstract,authors,url,year,citationCount,paperId"
+            resp = requests.get(
+                f"{self._S2_API}/paper/{paper_id}/citations",
+                params={"limit": max_results, "fields": fields},
+                headers=self._s2_headers(),
+                timeout=15,
             )
-            citations_raw = getattr(paper, "citations", []) or []
-            # Sort by citation count (most-cited first) as a proxy for influence
-            ordered = sorted(
-                citations_raw,
-                key=lambda c: getattr(c, "citationCount", 0) or 0,
-                reverse=True,
-            )
-
-            papers: List[Dict[str, Any]] = []
-            for cit in ordered[:max_results]:
-                authors = []
-                if cit.authors:
-                    authors = [a.get("name", str(a)) if isinstance(a, dict) else str(a) for a in cit.authors]
-                papers.append({
-                    "title": cit.title or "",
-                    "authors": authors,
-                    "abstract": cit.abstract or "",
-                    "url": cit.url or "",
-                    "year": getattr(cit, "year", None),
-                    "citation_count": getattr(cit, "citationCount", 0),
-                    "paper_id": cit.paperId if hasattr(cit, "paperId") else "",
-                    "source": "semantic_scholar",
-                })
-            return papers
+            resp.raise_for_status()
+            data = resp.json().get("data", [])
+            papers = []
+            for entry in data:
+                citing = entry.get("citingPaper", {})
+                if citing and citing.get("title"):
+                    papers.append(self._s2_parse_paper(citing))
+            papers.sort(key=lambda p: p.get("citation_count", 0), reverse=True)
+            return papers[:max_results]
         except Exception as exc:
             logger.warning("Semantic Scholar citations failed for %s: %s", paper_id, exc)
             return []

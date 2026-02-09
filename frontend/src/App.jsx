@@ -416,7 +416,7 @@ export default function App() {
                                         : 'border-zinc-800/30 opacity-50 cursor-not-allowed'
                                   }`}
                                 >
-                                  <Server size={13} className={selectedInstance?.id === inst.id ? 'text-emerald-400' : 'text-zinc-500'} />
+                                  <Server size={13} className={selectedInstance?.id === inst.id ? 'text-emerald-400' : 'text-zinc-300'} />
                                   <div className="flex-1 min-w-0">
                                     <div className="flex items-center gap-2">
                                       <span className={`text-[12px] font-medium ${selectedInstance?.id === inst.id ? 'text-white' : isInUse ? 'text-zinc-500' : 'text-zinc-300'}`}>
@@ -473,7 +473,7 @@ export default function App() {
                                 }`}
                                 disabled={!canClick}
                               >
-                                <Cpu size={13} className={isSelected ? 'text-blue-400' : 'text-zinc-500'} />
+                                <Cpu size={13} className={isSelected ? 'text-blue-400' : 'text-zinc-300'} />
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2">
                                     <span className={`text-[12px] font-medium ${isSelected ? 'text-white' : isLocked ? 'text-zinc-500' : 'text-zinc-300'}`}>{gpu.label}</span>
@@ -586,7 +586,7 @@ export default function App() {
       <header className="h-12 border-b border-zinc-800/50 flex items-center px-4 gap-4 shrink-0 relative z-10">
         <div className="flex items-center gap-2.5">
           <div className={`w-2 h-2 rounded-full ${isComplete ? 'bg-emerald-500' : 'bg-blue-500 pulse'}`} />
-          <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-[0.15em]">Co-Scientist</span>
+          <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-[0.15em]">Co-Scientist</span>
         </div>
         {!isComplete && (
           <div className={`w-2 h-2 rounded-full shrink-0 ${
@@ -607,7 +607,7 @@ export default function App() {
         <div className="flex items-center gap-4 text-[12px] font-mono">
           <span className="text-zinc-500 flex items-center gap-1.5"><Clock size={12} className="text-zinc-600" />{fmtTime(elapsed)}</span>
           <span className="text-zinc-500 flex items-center gap-1.5"><Zap size={12} className="text-zinc-600" />{calls}</span>
-          <span className={`flex items-center gap-1.5 ${cost > 5 ? 'text-amber-400' : 'text-zinc-500'}`}><DollarSign size={12} />${cost.toFixed(2)}</span>
+          <span className={`flex items-center gap-1.5 ${cost > 5 ? 'text-amber-400' : 'text-zinc-300'}`}><DollarSign size={12} />${cost.toFixed(2)}</span>
         </div>
 
         <div className="h-4 w-px bg-zinc-800" />
@@ -634,7 +634,7 @@ export default function App() {
       <div className="flex-1 flex overflow-hidden relative z-10">
         {/* ─── LEFT: Pipeline ─── */}
         <aside className="w-56 border-r border-zinc-800/50 py-4 px-3 overflow-y-auto shrink-0">
-          <p className="text-[10px] font-medium text-zinc-600 uppercase tracking-widest mb-3 px-2">Pipeline</p>
+          <p className="text-[10px] font-medium text-zinc-400 uppercase tracking-widest mb-3 px-2">Pipeline</p>
           {NODES.map((n, i) => {
             const st = isComplete ? 'done' : done.has(n.id) ? 'done' : n.id === phase ? 'active' : 'idle'
             const Icon = n.icon
@@ -649,12 +649,12 @@ export default function App() {
                     st === 'active' ? 'border-blue-500/40 bg-blue-500/10' :
                     'border-zinc-800 bg-zinc-900/50'
                   }`}>
-                    {st === 'done' ? <Check size={12} className="text-emerald-500" /> : <Icon size={12} className={st === 'active' ? 'text-blue-400' : 'text-zinc-600'} />}
+                    {st === 'done' ? <Check size={12} className="text-emerald-500" /> : <Icon size={12} className={st === 'active' ? 'text-blue-400' : 'text-zinc-400'} />}
                   </div>
                   <span className={`text-[12px] transition-colors duration-500 ${
                     st === 'done' ? 'text-emerald-500/70' :
                     st === 'active' ? 'text-blue-400' :
-                    'text-zinc-600'
+                    'text-zinc-400'
                   }`}>{n.label}</span>
                   {st === 'active' && <div className="w-1.5 h-1.5 rounded-full bg-blue-400 pulse ml-auto" />}
                 </div>
@@ -670,20 +670,20 @@ export default function App() {
             <div className="px-5 py-3 flex items-center justify-between sticky top-0 bg-[#09090b]/90 backdrop-blur-sm z-10">
               <div className="flex items-center gap-2">
                 <Lightbulb size={14} className="text-zinc-600" />
-                <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Research Ideas</span>
-                {hyps.length > 0 && <span className="text-[11px] text-zinc-600 font-mono">{hyps.length}</span>}
+                <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Research Ideas</span>
+                {hyps.length > 0 && <span className="text-[11px] text-zinc-400 font-mono">{hyps.length}</span>}
               </div>
               {comparisons.length > 0 && (
                 <div className="flex items-center gap-1.5">
                   <Swords size={12} className="text-zinc-600" />
-                  <span className="text-[11px] text-zinc-600 font-mono">{comparisons.length} comparisons</span>
+                  <span className="text-[11px] text-zinc-400 font-mono">{comparisons.length} comparisons</span>
                 </div>
               )}
             </div>
             <div className="px-5 pb-3">
               {hyps.length === 0 ? (
                 <div className="py-12 text-center">
-                  <p className="text-[13px] text-zinc-700">Waiting for hypotheses...</p>
+                  <p className="text-[13px] text-zinc-500">Waiting for hypotheses...</p>
                 </div>
               ) : (
                 <table className="w-full">
@@ -700,11 +700,11 @@ export default function App() {
                       const isWin = i === 0 && isComplete
                       return (
                         <tr key={h.id} className={`border-t border-zinc-800/30 ${isWin ? 'bg-emerald-500/[0.03]' : 'hover:bg-zinc-900/50'} transition-colors`}>
-                          <td className="py-2 pr-2 text-[11px] font-mono text-zinc-700">{i + 1}</td>
+                          <td className="py-2 pr-2 text-[11px] font-mono text-zinc-500">{i + 1}</td>
                           <td className={`py-2 pr-3 text-[13px] truncate max-w-[300px] ${isWin ? 'text-emerald-400' : 'text-zinc-300'}`}>{h.title}</td>
                           <td className="py-2 text-right text-[12px] font-mono text-blue-400/70">{h.mu.toFixed(1)}</td>
                           <td className="py-2 text-right text-[12px] font-mono text-zinc-500">{h.sigma.toFixed(1)}</td>
-                          <td className={`py-2 text-right text-[12px] font-mono ${parseFloat(score) > 0 ? 'text-emerald-400/70' : 'text-zinc-500'}`}>{score}</td>
+                          <td className={`py-2 text-right text-[12px] font-mono ${parseFloat(score) > 0 ? 'text-emerald-400/70' : 'text-zinc-300'}`}>{score}</td>
                         </tr>
                       )
                     })}
@@ -717,14 +717,14 @@ export default function App() {
           {/* Logs */}
           <section className="flex-1 flex flex-col overflow-hidden">
             <div className="px-5 py-3 flex items-center gap-2 shrink-0 border-b border-zinc-800/30">
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Activity</span>
-              <span className="text-[11px] text-zinc-700 font-mono">{logs.length}</span>
+              <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Activity</span>
+              <span className="text-[11px] text-zinc-500 font-mono">{logs.length}</span>
               {errs > 0 && <span className="text-[10px] text-red-400/60 font-mono ml-1">{errs} errors</span>}
             </div>
             <div className="flex-1 overflow-auto px-5 py-2 font-mono text-[11px]">
               {logs.map(l => (
                 <div key={l.id} className="slide-log flex items-start gap-2 py-[2px] leading-relaxed">
-                  <span className="text-zinc-700 shrink-0 w-[52px]">{l.ts.toTimeString().slice(0, 8)}</span>
+                  <span className="text-zinc-500 shrink-0 w-[52px]">{l.ts.toTimeString().slice(0, 8)}</span>
                   <span className={`w-1.5 h-1.5 rounded-full mt-[5px] shrink-0 ${
                     l.lv === 'error' ? 'bg-red-400' : l.lv === 'warning' ? 'bg-amber-400' :
                     l.lv === 'success' ? 'bg-emerald-400' : l.lv === 'phase' ? 'bg-blue-400' :
@@ -744,7 +744,7 @@ export default function App() {
 
         {/* ─── RIGHT: Telemetry + Intervene ─── */}
         <aside className="w-60 border-l border-zinc-800/50 py-4 px-4 overflow-y-auto shrink-0 flex flex-col">
-          <p className="text-[10px] font-medium text-zinc-600 uppercase tracking-widest mb-3">Telemetry</p>
+          <p className="text-[10px] font-medium text-zinc-400 uppercase tracking-widest mb-3">Telemetry</p>
           <div className="grid grid-cols-2 gap-2 mb-6">
             <Stat label="Papers" value={logs.filter(l => l.msg?.includes('paper')).length} color="text-blue-400" />
             <Stat label="Research Ideas" value={hyps.length} color="text-amber-400" />
@@ -754,7 +754,7 @@ export default function App() {
 
           {!isComplete && (
             <>
-              <p className="text-[10px] font-medium text-zinc-600 uppercase tracking-widest mb-3">Intervene</p>
+              <p className="text-[10px] font-medium text-zinc-400 uppercase tracking-widest mb-3">Intervene</p>
               <div className="space-y-2 flex-1">
                 <IntBtn icon={MessageSquare} label="Send Feedback" active={intervene === 'fb'} onClick={() => setIntervene(intervene === 'fb' ? null : 'fb')} />
                 {intervene === 'fb' && <MiniForm placeholder="Feedback..." color="blue" onSubmit={(v) => {
@@ -825,7 +825,7 @@ function MiniForm({ placeholder, color = 'blue', initial = '', onSubmit, onCance
   return (
     <div className="fade space-y-2">
       <textarea value={v} onChange={e => setV(e.target.value)} placeholder={placeholder} rows={3} autoFocus
-        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-700 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
+        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-500 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
       <div className="flex gap-2">
         <button onClick={() => onSubmit(v)} disabled={!v.trim()} className={`px-3 py-1.5 rounded-md text-white text-[11px] font-medium transition ${colors[color]} disabled:opacity-30`}>
           <Send size={10} className="inline mr-1" />Send
@@ -843,9 +843,9 @@ function MiniHypForm({ onSubmit, onCancel }) {
   return (
     <div className="fade space-y-2">
       <input value={t} onChange={e => setT(e.target.value)} placeholder="Title" autoFocus
-        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-700 px-3 py-2 focus:outline-none focus:border-zinc-700" />
+        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-500 px-3 py-2 focus:outline-none focus:border-zinc-700" />
       <textarea value={d} onChange={e => setD(e.target.value)} placeholder="Description" rows={2}
-        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-700 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
+        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg text-[12px] text-zinc-300 placeholder:text-zinc-500 px-3 py-2 resize-none focus:outline-none focus:border-zinc-700" />
       <div className="flex gap-2">
         <button onClick={() => onSubmit(t, d)} disabled={!t.trim()} className="px-3 py-1.5 rounded-md bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-medium transition disabled:opacity-30">
           <Send size={10} className="inline mr-1" />Inject

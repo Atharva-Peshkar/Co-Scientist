@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     lambda_region: Optional[str] = Field(default=None, alias="LAMBDA_REGION")
     lambda_ssh_key_name: Optional[str] = Field(default=None, alias="LAMBDA_SSH_KEY_NAME")
     lambda_ssh_key_path: Optional[str] = Field(default=None, alias="LAMBDA_SSH_KEY_PATH")
+    lambda_reuse_instance_id: Optional[str] = Field(default=None, alias="LAMBDA_REUSE_INSTANCE_ID")
     lambda_username: str = Field(default="ubuntu", alias="LAMBDA_USERNAME")
     lambda_instance_context_path: Path = Field(
         default=Path("keys/lambda-gh200-instance-v2.md"),

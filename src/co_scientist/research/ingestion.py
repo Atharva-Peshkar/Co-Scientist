@@ -105,10 +105,12 @@ class ResearchIngestionService:
         try:
             payload = None
             headers = {"User-Agent": "co-scientist/0.1 (+https://github.com/Atharva-Peshkar/Co-Scientist)"}
-            for attempt in range(4):
+            for attempt in range(5):
                 r = requests.get(url, params=params, headers=headers, timeout=self.timeout_sec)
-                if r.status_code == 429 and attempt < 3:
-                    time.sleep(2**attempt)
+                if r.status_code == 429 and attempt < 4:
+                    wait = 3 * (2 ** attempt)  # 3, 6, 12, 24 seconds
+                    logger.info("OpenReview rate limited, retrying in %ds (attempt %d/5)", wait, attempt + 1)
+                    time.sleep(wait)
                     continue
                 r.raise_for_status()
                 payload = r.json()
@@ -259,7 +261,8 @@ class ResearchIngestionService:
     def _from_cvf(self, query: str, limit: int) -> List[PaperRecord]:
         # Search recent CVF conference pages (CVPR, ICCV, ECCV) for matching papers.
         # Paper titles are in: <dt class="ptitle"><br><a href="...">Title</a></dt>
-        _RECENT_CONFS = ["CVPR2024", "CVPR2025", "ICCV2023", "ECCV2024"]
+        # ECCV is hosted on ecva.net, not CVF. Only include CVF-hosted conferences.
+        _RECENT_CONFS = ["CVPR2025", "CVPR2024", "ICCV2023"]
         terms = set(self._keywords(query, max_terms=6))
         if not terms:
             return []
