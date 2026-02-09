@@ -16,7 +16,7 @@ const LOG_MAX = 2000
 const NODES = [
   { id: 'literature_ingestion', label: 'Literature', icon: BookOpen },
   { id: 'gap_mining', label: 'Gap Mining', icon: Search },
-  { id: 'hypothesis_generation', label: 'Hypotheses', icon: Brain },
+  { id: 'hypothesis_generation', label: 'Research Ideas', icon: Brain },
   { id: 'experiment_design', label: 'Design', icon: Beaker },
   { id: 'experiment_execution', label: 'Execution', icon: Play },
   { id: 'statistical_analysis', label: 'Statistics', icon: BarChart3 },
@@ -92,7 +92,7 @@ export default function App() {
   const [phase, setPhase] = useState(null)
   const [progress, setProgress] = useState(0)
   const [hyps, setHyps] = useState([])
-  const [matches, setMatches] = useState([])
+  const [comparisons, setComparisons] = useState([])
   const [done, setDone] = useState(new Set())
   const [elapsed, setElapsed] = useState(0)
   const [cost, setCost] = useState(0)
@@ -130,12 +130,12 @@ export default function App() {
       const c = parseInt(gm[1])
       setHyps(p => {
         const a = []
-        for (let i = 0; i < c; i++) a.push({ id: `h${Date.now()}${i}`, title: `Hypothesis ${p.length + i + 1}`, mu: 25, sigma: 8.333, status: 'pending' })
+        for (let i = 0; i < c; i++) a.push({ id: `h${Date.now()}${i}`, title: `Research Idea ${p.length + i + 1}`, mu: 25, sigma: 8.333, status: 'pending' })
         return [...p, ...a]
       })
     }
     const mm = msg.match(/Match: (.{1,40}) vs (.{1,40})/)
-    if (mm) setMatches(p => [...p, { a: mm[1].trim(), b: mm[2].trim() }])
+    if (mm) setComparisons(p => [...p, { a: mm[1].trim(), b: mm[2].trim() }])
     if (msg.includes('HTTP Request: POST')) {
       setCalls(p => p + 1)
       setCost(p => p + 0.003)
@@ -203,7 +203,7 @@ export default function App() {
 
   async function launch() {
     if (!goal.trim()) return
-    setLogs([]); setHyps([]); setMatches([]); setCalls(0); setCost(0); setPaper(false)
+    setLogs([]); setHyps([]); setComparisons([]); setCalls(0); setCost(0); setPaper(false)
     setPhase(null); setProgress(0); setDone(new Set()); prev.current = null
     setView('running')
     t0.current = Date.now()
@@ -614,18 +614,18 @@ export default function App() {
 
         {/* ─── CENTER ─── */}
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          {/* Hypotheses */}
+          {/* Research Ideas */}
           <section className="border-b border-zinc-800/50 overflow-auto" style={{ maxHeight: '42%', minHeight: 150 }}>
             <div className="px-5 py-3 flex items-center justify-between sticky top-0 bg-[#09090b]/90 backdrop-blur-sm z-10">
               <div className="flex items-center gap-2">
                 <Lightbulb size={14} className="text-zinc-600" />
-                <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Hypotheses</span>
+                <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Research Ideas</span>
                 {hyps.length > 0 && <span className="text-[11px] text-zinc-600 font-mono">{hyps.length}</span>}
               </div>
-              {matches.length > 0 && (
+              {comparisons.length > 0 && (
                 <div className="flex items-center gap-1.5">
                   <Swords size={12} className="text-zinc-600" />
-                  <span className="text-[11px] text-zinc-600 font-mono">{matches.length} matches</span>
+                  <span className="text-[11px] text-zinc-600 font-mono">{comparisons.length} comparisons</span>
                 </div>
               )}
             </div>
@@ -639,8 +639,8 @@ export default function App() {
                   <thead><tr className="text-left">
                     <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium w-8">#</th>
                     <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium">Title</th>
-                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-14">mu</th>
-                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-14">sigma</th>
+                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-14">Quality</th>
+                    <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-14">Confidence</th>
                     <th className="text-[10px] text-zinc-600 uppercase tracking-wider pb-2 font-medium text-right w-20">Score</th>
                   </tr></thead>
                   <tbody>
@@ -696,8 +696,8 @@ export default function App() {
           <p className="text-[10px] font-medium text-zinc-600 uppercase tracking-widest mb-3">Telemetry</p>
           <div className="grid grid-cols-2 gap-2 mb-6">
             <Stat label="Papers" value={logs.filter(l => l.msg?.includes('paper')).length} color="text-blue-400" />
-            <Stat label="Hypotheses" value={hyps.length} color="text-amber-400" />
-            <Stat label="Matches" value={matches.length} color="text-violet-400" />
+            <Stat label="Research Ideas" value={hyps.length} color="text-amber-400" />
+            <Stat label="Comparisons" value={comparisons.length} color="text-violet-400" />
             <Stat label="Experiments" value={logs.filter(l => l.msg?.includes('Phase') && l.msg?.includes('PASSED')).length} color="text-emerald-400" />
           </div>
 
@@ -712,10 +712,10 @@ export default function App() {
                     .catch(e => addLog('error', e.message))
                 }} onCancel={() => setIntervene(null)} />}
 
-                <IntBtn icon={Lightbulb} label="Add Hypothesis" active={intervene === 'hyp'} onClick={() => setIntervene(intervene === 'hyp' ? null : 'hyp')} />
+                <IntBtn icon={Lightbulb} label="Add Research Idea" active={intervene === 'hyp'} onClick={() => setIntervene(intervene === 'hyp' ? null : 'hyp')} />
                 {intervene === 'hyp' && <MiniHypForm onSubmit={(t, d) => {
                   fetch(`/api/run/${runId}/hypothesis`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: t, description: d, rationale: d, proposal: t }) })
-                    .then(() => { addLog('success', `Hypothesis: ${t}`); setIntervene(null); setHyps(p => [...p, { id: `inj${Date.now()}`, title: t, mu: 25, sigma: 8.333, status: 'injected' }]) })
+                    .then(() => { addLog('success', `Research Idea: ${t}`); setIntervene(null); setHyps(p => [...p, { id: `inj${Date.now()}`, title: t, mu: 25, sigma: 8.333, status: 'injected' }]) })
                     .catch(e => addLog('error', e.message))
                 }} onCancel={() => setIntervene(null)} />}
 
