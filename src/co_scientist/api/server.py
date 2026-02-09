@@ -45,7 +45,7 @@ app.add_middleware(
 # API key authentication + Google OAuth + JWT sessions
 # ---------------------------------------------------------------------------
 API_SECRET_KEY = _os.getenv("API_SECRET_KEY")
-FIREBASE_PROJECT_ID = _os.getenv("FIREBASE_PROJECT_ID", "axion-orbital")
+FIREBASE_PROJECT_ID = _os.getenv("FIREBASE_PROJECT_ID", "turing-os")
 JWT_SECRET = _os.getenv("API_SECRET_KEY", "dev-secret-key-change-in-production")
 JWT_ALGORITHM = "HS256"
 
